@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>失落救赎 · 三层原型</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- 地图占满屏幕中部保留区（Canvas 2.5D） -->
+<main id="stage">
+  <canvas id="mapc"></canvas>
+  <canvas id="minimap" width="210" height="180"></canvas>
+</main>
+
+<!-- 顶部：状态栏 -->
+<header id="topbar">
+  <h1>失落救赎 <span class="sub" id="st-layer">中层 · 大地之殇</span></h1>
+  <div id="status">
+    <span id="st-day">第 1 天</span>
+    <span id="st-ap">行动点 ●●●</span>
+    <span id="st-wood">木材 0</span>
+    <span id="st-army">兵力 0</span>
+    <span id="st-rage" class="hidden">怨气 0%</span>
+  </div>
+  <div id="objective"></div>
+</header>
+
+<!-- 右侧整列：军队（弹性滚动） / 位置 / 行动 -->
+<div id="right-col">
+  <div class="panel" id="army-panel">
+    <h2>军队</h2>
+    <div id="army-info"></div>
+  </div>
+  <div class="panel" id="room-panel">
+    <h2>位置</h2>
+    <div id="room-info"></div>
+  </div>
+  <div class="panel" id="action-panel">
+    <h2>行动</h2>
+    <div id="actions"></div>
+    <button id="btn-endday">结束这一天 ▸</button>
+    <div id="edge-hint" class="hidden">请点选一个相邻目标（再点按钮取消）</div>
+  </div>
+</div>
+
+<!-- 底部中央：宝藏横条（元气骑士武器栏式） -->
+<aside id="panel-bc">
+  <div class="panel" id="treasure-panel">
+    <h2>宝藏</h2>
+    <div id="treasure-list"><p class="dim">（暂无）</p></div>
+  </div>
+</aside>
+
+<!-- 左下：日志 -->
+<aside id="panel-bl">
+  <div class="panel" id="log-panel">
+    <h2>日志</h2>
+    <div id="log"></div>
+  </div>
+</aside>
+
+<!-- 图例 -->
+<div id="legend">
+  <span><i class="lg lg-player"></i>你的军队</span>
+  <span><i class="lg lg-enemy"></i>敌军</span>
+  <span><i class="lg lg-base"></i>敌方大本营</span>
+  <span>🌀 裂缝（上/下潜）</span>
+  <span>✨ 传送阵</span>
+  <span>🕳️ 暗黑甬道</span>
+</div>
+
+<div id="start-screen">
+  <canvas id="startc"></canvas>
+  <div id="start-title">
+    <h1>失落救赎</h1>
+    <p class="en">LOST&nbsp;REDEMPTION</p>
+    <p class="tag">三层异世界 · 一场追击与反追击的突围</p>
+    <button id="btn-start">开始突围</button>
+  </div>
+</div>
+
+<!-- 主帅选择：开始界面之后，三选一 -->
+<div id="commander-screen" class="hidden">
+  <h2>选择随行主帅</h2>
+  <p class="cmd-sub">太子出征，需一位主帅随行辅佐——本局不可更换</p>
+  <div id="commander-cards"></div>
+  <button id="btn-commander-confirm" disabled>确认出征</button>
+</div>
+
+<!-- 中层商店弹窗（元气骑士风：柜台 + 台座商品卡） -->
+<div id="shop-modal" class="hidden">
+  <div id="shop-box">
+    <div id="shop-keeper">
+      <canvas id="shop-keeper-cv" width="220" height="120"></canvas>
+      <div id="shop-keeper-say">“随便看，都是逃命的好东西。”</div>
+    </div>
+    <div id="shop-items"></div>
+    <div id="shop-foot">
+      <span id="shop-wood"></span>
+      <button id="btn-shop-close">离开商店</button>
+    </div>
+  </div>
+</div>
+
+<div id="overlay" class="hidden">
+  <div id="overlay-box">
+    <h2 id="overlay-title"></h2>
+    <p id="overlay-text"></p>
+    <button onclick="location.reload()">重新开始</button>
+  </div>
+</div>
+
+<script src="game.js"></script>
+<script src="upper.js"></script>
+<script src="lower.js"></script>
+</body>
+</html>
