@@ -11,6 +11,7 @@
 <!-- 地图占满屏幕中部保留区（Canvas 2.5D） -->
 <main id="stage">
   <canvas id="mapc"></canvas>
+  <canvas id="guidec"></canvas>
   <canvas id="minimap" width="210" height="180"></canvas>
 </main>
 
@@ -23,6 +24,9 @@
     <span id="st-wood">木材 0</span>
     <span id="st-army">兵力 0</span>
     <span id="st-rage" class="hidden">怨气 0%</span>
+    <button id="btn-skiptut" class="hidden" title="跳过教学" onclick="tutTopSkip()">跳过教学</button>
+    <button id="btn-inv" title="行囊（宝藏与资源）" onclick="openInventory()">行囊</button>
+    <button id="btn-help" title="战场手册 / 新手教程" onclick="openHelp()">?</button>
   </div>
   <div id="objective"></div>
 </header>
@@ -67,7 +71,6 @@
   <span><i class="lg lg-enemy"></i>敌军</span>
   <span><i class="lg lg-base"></i>敌方大本营</span>
   <span>🌀 裂缝（上/下潜）</span>
-  <span>✨ 传送阵</span>
   <span>🕳️ 暗黑甬道</span>
 </div>
 
@@ -78,6 +81,7 @@
     <p class="en">LOST&nbsp;REDEMPTION</p>
     <p class="tag">三层异世界 · 一场追击与反追击的突围</p>
     <button id="btn-start">开始突围</button>
+    <label id="start-tut"><input type="checkbox" id="chk-tut" checked> 首次游玩，需要新手引导</label>
   </div>
 </div>
 
@@ -104,6 +108,18 @@
   </div>
 </div>
 
+<div id="push-modal" class="hidden">
+  <div id="push-box">
+    <h3>协令摆渡人 · 推送方向</h3>
+    <div id="push-compass">
+      <button data-dir="pi-nw">↖</button><button data-dir="pi-n">↑</button><button data-dir="pi-ne">↗</button>
+      <button data-dir="pi-w">←</button><div id="push-target">⬡</div><button data-dir="pi-e">→</button>
+      <button data-dir="pi-sw">↙</button><button data-dir="pi-s">↓</button><button data-dir="pi-se">↘</button>
+    </div>
+    <button id="btn-push-cancel">取消</button>
+  </div>
+</div>
+
 <div id="overlay" class="hidden">
   <div id="overlay-box">
     <h2 id="overlay-title"></h2>
@@ -115,5 +131,7 @@
 <script src="game.js"></script>
 <script src="upper.js"></script>
 <script src="lower.js"></script>
+<script src="tutorial.js"></script>
+<script src="scenarios.js"></script>
 </body>
 </html>

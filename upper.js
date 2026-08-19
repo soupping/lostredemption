@@ -7,52 +7,97 @@
  * ===================================================================== */
 
 const SKY = {
-  ISLANDS: 20,
+  ISLANDS: 24,   // 功能岛 16/24 ≈ 2/3（金4+宝3+裂3+甬1+恩5），空岛 8 座作跳板
   FREE_DIST: 3,          // 该距离内引渡免费
   COST_DIST: [5, 7, 9],  // 1/2/3 行动点的距离分档
-  ENEMY_RANGE: 4.5,      // 敌军每日引渡距离
+  ENEMY_RANGE: 3.2,      // 敌军每日引渡距离（基础值；推送浮岛可有效甩尾）
+  ENEMY_RANGE_GROW: 0.4, // 每次重返上层，敌军引渡距离 +0.4（追杀压力递增）
+  ENEMY_RANGE_CAP: 4.8,  // 敌军引渡距离上限
+  RECOIL_RATE: 0.3,      // 跃迁反冲 = 跃迁距离 × 0.3
+  RECOIL_MIN: 0.6,       // 反冲下限
+  RECOIL_MAX: 2.5,       // 反冲上限
+  PUSH_RANGE: 6,         // 摆渡人协令推岛的选岛范围
+  PUSH_DIST: 2.0,        // 推岛距离（1 行动点）
   REGROW_DAYS: 2,        // 摆渡人重新培养天数
-  RECRUIT_NUM: 5,        // 扩充一次获得的特异兵种数
-  PROTECT_NUM: 5,        // 保护摆渡人留守兵力
   ASSIMILATE_WOOD: 5,
 };
+
+/* 敌军当日引渡距离：随重返上层次数递增（追杀压力曲线） */
+function skyEnemyRange() {
+  const U = S.upper;
+  return Math.min(SKY.ENEMY_RANGE + SKY.ENEMY_RANGE_GROW * (U.entries - 1), SKY.ENEMY_RANGE_CAP);
+}
+
+/* 推动浮岛（反冲/协令共用）：受最小间距与边界限制，距离逐级退让，返回实际移动量 */
+function slideIsland(isl, dx, dy, dist) {
+  const U = S.upper;
+  const L = Math.hypot(dx, dy) || 1;
+  for (const step of [dist, dist * 0.66, dist * 0.33]) {
+    const nx = Math.min(16.5, Math.max(0.5, isl.x + dx / L * step));
+    const ny = Math.min(8.5, Math.max(0.5, isl.y + dy / L * step));
+    if (U.islands.every(i => i.id === isl.id || Math.hypot(i.x - nx, i.y - ny) >= 1.2)) {
+      isl.x = nx; isl.y = ny;
+      return step;
+    }
+  }
+  return 0;
+}
 
 const SKY_POOL = [
   { key: 'ferry', name: '摆渡人亲和', quality: 'white', desc: '引渡距离 +50%（本场永久）' },
   { key: 'ap',    name: '急急如律令', quality: 'white', desc: '立即获得 3 行动点' },
   { key: 'horn',  name: '援军号角',   quality: 'white', desc: '立即招募 4 剑客 + 2 盾兵' },
-  { key: 'portal-lure', name: '传送阵吸引', quality: 'blue', desc: '2 天内追兵被引向传送阵浮岛' },
+  { key: 'portal-lure', name: '裂缝吸引', quality: 'blue', desc: '2 天内追兵被引向裂缝浮岛' },
   { key: 'reveal', name: '天照之眼', quality: 'blue', desc: '永久标记金色特异岛与传送阵岛' },
   { key: 'oath', name: '不沉之誓', quality: 'purple', desc: '摆渡人永不被敌军杀害，每日首次引渡免费（本场永久）' },
 ];
+
+/* 天恩（一次性跨层支援，普通岛随机携带；icon 颜色即岛上菱形标记色） */
+const SKY_BOONS = [
+  { key: 'thunder',   name: '轰雷',     color: '#f0c020', desc: '落雷轰击中层最强追兵（-15 人）' },
+  { key: 'chart',     name: '藏宝图',   color: '#c9862a', desc: '中层资源房/商店永久标记上小地图' },
+  { key: 'beacon',    name: '信标',     color: '#4a9ae8', desc: '回中层后 2 天内追兵全图可见' },
+  { key: 'supply',    name: '军资箱',   color: '#8a9a5a', desc: '+4 失落币、+8 木材' },
+  { key: 'spirit',    name: '英灵祭奠', color: '#7ab8d9', desc: '下次入渊初始怨魂 +10' },
+  { key: 'light',     name: '圣辉',     color: '#e8dc9a', desc: '下次入渊初始怨气 -15' },
+  { key: 'volunteer', name: '志愿军',   color: '#4a7adf', desc: '免费 2 剑客 + 1 盾兵' },
+  { key: 'chest',     name: '神秘宝箱', color: '#b072c9', desc: '随机一件宝藏' },
+];
+const skyBoon = (k) => SKY_BOONS.find(b => b.key === k);
 
 function genUpper() {
   const U = S.upper = {
     islands: [], enemies: [], playerIsl: 0, entries: 0,
     ferryBoost: false, assimilate: 0, enemySlow: 0, hoverIsl: null,
     lureTurns: 0, revealed: false, oath: false, oathFree: false,
-    rangeBonus: 0, pushFrom: null,
+    rangeBonus: 0, pushFrom: null, pushMode: false, pushSel: null,
   };
-  // 20 座浮岛：随机散布，保持最小间距
+  // 24 座浮岛：随机散布，保持最小间距
   const pts = [[1, 3.2]];
   let guard = 0;
-  while (pts.length < SKY.ISLANDS && guard++ < 4000) {
-    const x = 0.5 + Math.random() * 13.5, y = 0.5 + Math.random() * 6.5;
-    if (pts.every(p => Math.hypot(p[0] - x, p[1] - y) > 1.9)) pts.push([x, y]);
+  while (pts.length < SKY.ISLANDS && guard++ < 8000) {
+    const x = 0.5 + Math.random() * 16, y = 0.5 + Math.random() * 8;
+    if (pts.every(p => Math.hypot(p[0] - x, p[1] - y) > 1.6)) pts.push([x, y]);
   }
   for (let i = 0; i < pts.length; i++)
     U.islands.push({ id: i, x: pts[i][0], y: pts[i][1], type: 'normal', treasure: false,
-                     ferry: 'alive', regrow: 0, guard: 0, crack: 0, portal: false, tunnel: false });
+                     ferry: 'alive', regrow: 0, guard: 0, crack: 0, portal: false, tunnel: false,
+                     boon: null,              // 天恩（一次性跨层支援）：普通岛随机 5 座持有
+                     stock: 0, mercStock: 8 });   // stock=特异兵配额（金岛置 6）；mercStock=雇佣兵配额（普通岛 8）
 
-  // 特异兵种岛（金色）：龙骑士 ×2、投弹手 ×2
+  // 特异兵种岛（金色）：龙骑士 ×2、投弹手 ×2（每岛 5 人配额）
   const others = U.islands.slice(1);
   const pickIsl = () => others.splice(Math.floor(Math.random() * others.length), 1)[0];
   pickIsl().type = 'dragoon'; pickIsl().type = 'dragoon';
   pickIsl().type = 'bomber'; pickIsl().type = 'bomber';
+  for (const gi of U.islands.filter(i2 => i2.type !== 'normal')) gi.stock = 6;
   for (let i = 0; i < 3; i++) pickIsl().treasure = true;
-  for (let i = 0; i < 3; i++) pickIsl().crack = i + 1;   // 返回中层的裂缝（级别 1~3）
-  pickIsl().portal = true;
+  // 传送阵已移除：上层只留裂缝岛与甬道岛作为归途
   pickIsl().tunnel = true;
+
+  // 天恩岛：普通岛中随机 5 座携带一次性「天恩」（跨层支援），其余留空作过路点
+  const boonPool = SKY_BOONS.map(b => b.key).sort(() => Math.random() - 0.5).slice(0, 5);
+  for (const bk of boonPool) { const bi = pickIsl(); if (bi) bi.boon = bk; }
 
   // 敌军：1 近（×1.0）2 远（×0.5 / ×1.5），文档配比 1:0.5:1.5
   const init = CONFIG.INIT_SWORD + CONFIG.INIT_SHIELD;
@@ -65,6 +110,20 @@ function genUpper() {
     U.enemies.push({ id: i + 1, isl: isl.id, size: Math.round(sizes[i]), base: Math.round(sizes[i]),
                      type: UNIT_TYPES[Math.floor(Math.random() * UNIT_TYPES.length)] });
   });
+
+  // 裂缝（返回中层，级别 1~3）：与最近敌军保持 4~8 格——不会贴脸落点即死，又近到保持压迫感
+  const dMinFoe = (i) => Math.min(...picks.map(e => Math.hypot(e.x - i.x, e.y - i.y)));
+  const bandFit = (i) => { const dm = dMinFoe(i); return dm < 4 ? dm - 4 : dm > 8 ? 8 - dm : 0; };
+  const cand = others.filter(i => !picks.includes(i));
+  const inBand = cand.filter(i => bandFit(i) === 0);
+  let chosen;
+  if (inBand.length >= 3) {
+    chosen = [];
+    for (let i = 0; i < 3; i++) chosen.push(inBand.splice(Math.floor(Math.random() * inBand.length), 1)[0]);
+  } else {
+    chosen = cand.slice().sort((a, b) => bandFit(b) - bandFit(a)).slice(0, 3);
+  }
+  chosen.forEach((c, i) => { c.crack = i + 1; });
 }
 
 function refreshSkyEnemies() {
@@ -76,6 +135,23 @@ function refreshSkyEnemies() {
 
 const skyIsl = (id) => S.upper.islands[id];
 const skyDist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+/* 滑岛动画偏移：逻辑坐标已是新位置，绘制时在旧→新之间插值（easeOutCubic 快推慢停）；
+ * isle-push 前 40% 是传信阶段，岛不动，之后滑出 */
+function isleDrawOffset(isl) {
+  for (const a of anims) {
+    if (a.isl !== isl.id) continue;
+    const t = (nowMs() - a.start) / a.dur;
+    if (t < 0 || t >= 1) continue;
+    let st = null;
+    if (a.kind === 'isle-slide') st = t;
+    else if (a.kind === 'isle-push') st = t < 0.4 ? 0 : (t - 0.4) / 0.6;
+    if (st === null) continue;
+    const e = 1 - Math.pow(1 - st, 3);
+    return [(a.fx - a.tx) * (1 - e), (a.fy - a.ty) * (1 - e)];
+  }
+  return [0, 0];
+}
 
 /* 引渡费用：免费距离内 0 点，之后按距离 1~3 点；返回 null 表示不可达 */
 function ferryCost(d) {
@@ -124,11 +200,19 @@ function skyMove(toId) {
   else if (cost > 0 && S.freeMoves > 0) { S.freeMoves--; log('【疾风】免费引渡。', 'good'); }
   else if (cost > 0 && !spend(cost)) return;
   U.playerIsl = toId;
-  U.pushFrom = from.id;   // 惯性推送：可将刚离开的浮岛推开
+  U.pushFrom = from.id;   // 引渡动画：登筏起点
+  // 跃迁反冲：出发岛被蹬离，方向 = 跃迁的反方向，距离 = 跃迁距离 × 0.3（0.6~2.5）
+  const jumpD = skyDist(from, to);
+  const recoil = Math.min(SKY.RECOIL_MAX, Math.max(SKY.RECOIL_MIN, jumpD * SKY.RECOIL_RATE));
+  const rx0 = from.x, ry0 = from.y;
+  const moved = slideIsland(from, from.x - to.x, from.y - to.y, recoil);
+  if (moved > 0)
+    pushAnim({ kind: 'isle-slide', isl: from.id, fx: rx0, fy: ry0, tx: from.x, ty: from.y, dur: 750 });
   // 引渡动画：登筏 → 载军飞渡 → 下筏（三段式）
   pushAnim({ kind: 'ferry', fx: from.x, fy: from.y, tx: to.x, ty: to.y, dur: 900 });
   startAnims();
-  log(`引渡 → 浮岛 #${toId}（${cost} 行动点）。可进行惯性推送，将浮岛 #${from.id} 推离追兵。`);
+  log(`引渡 → 浮岛 #${toId}（${cost} 行动点）。反冲将浮岛 #${from.id} 推离 ${moved > 0 ? moved.toFixed(1) : 0} 格。`);
+  if (typeof tutorialEvent === 'function') tutorialEvent('ferry');
   skyResolveBattles();
   render();
 }
@@ -154,13 +238,24 @@ function upperAction(act) {
       break;
     case 'expand': {
       if (isl.type === 'normal') { log('本岛没有特异兵种可招募（金色岛屿才有）。', 'bad'); break; }
-      if (S.gold < 4) { log('金币不足（扩充需 4 金）。', 'bad'); break; }
-      if (!spend(2)) break;
-      S.gold -= 4;
+      if (isl.stock <= 0) { log('本岛的特异兵已招尽（重返上层后会重新集结）。', 'bad'); break; }
+      if (S.gold < 3) { log('失落币不足（特异兵 3 币/人）。', 'bad'); break; }
+      S.gold -= 3; isl.stock--;
       const t = isl.type;
-      p[t] += SKY.RECRUIT_NUM;
-      pushFx(isl.x, isl.y, 'recruit', `+${SKY.RECRUIT_NUM}`);
-      log(`扩充：招募 ${SKY.RECRUIT_NUM} 名${UNIT_NAME[t]}（-4 金）！`, 'good');
+      p[t]++;
+      pushFx(isl.x, isl.y, 'recruit', '+1');
+      log(`扩充：1 名${UNIT_NAME[t]}加入（-3 失落币，本岛剩 ${isl.stock} 人）。`, 'good');
+      break;
+    }
+    case 'hire-sword': case 'hire-shield': {
+      if (isl.type !== 'normal') { log('金色岛屿只出特异兵，没有雇佣兵。', 'bad'); break; }
+      if (isl.mercStock <= 0) { log('本岛的雇佣兵已招完（重返上层后会重新聚拢）。', 'bad'); break; }
+      if (S.gold < 2) { log('失落币不足（雇佣兵 2 币/人）。', 'bad'); break; }
+      S.gold -= 2; isl.mercStock--;
+      const t = act === 'hire-sword' ? 'sword' : 'shield';
+      p[t]++;
+      pushFx(isl.x, isl.y, 'recruit', '+1');
+      log(`雇佣兵：1 名${UNIT_NAME[t]}加入（-2 失落币，本岛剩 ${isl.mercStock} 人）。`, 'good');
       break;
     }
     case 'dig':
@@ -171,8 +266,76 @@ function upperAction(act) {
       const dg = resBonus(6);
       S.gold += dg;
       gainTreasure(SKY_POOL);
-      log(`岛屿矿藏：金币 +${dg}（现 ${S.gold}）。`, 'good');
+      log(`岛屿矿藏：失落币 +${dg}（现 ${S.gold}）。`, 'good');
       break;
+    case 'claim-boon': {
+      if (!isl.boon) { log('本岛没有天恩。', 'bad'); break; }
+      const b = skyBoon(isl.boon);
+      isl.boon = null;
+      let got = null;   // 横幅上的"所得"文案（轰雷走画中画，不弹横幅）
+      switch (b.key) {
+        case 'thunder': {
+          const foes = S.enemies.filter(e => !e.guard);
+          if (!foes.length) { log('轰雷：中层此刻没有追兵，雷声空鸣。', 'day'); break; }
+          const tgt = foes.reduce((a2, b2) => (a2.size >= b2.size ? a2 : b2));
+          const dmg = Math.min(15, tgt.size);
+          tgt.size -= dmg; S.deadTotal += dmg;
+          const tx2 = tgt.x, ty2 = tgt.y;
+          if (tgt.size <= 0) S.enemies = S.enemies.filter(e => e !== tgt);
+          pushAnim({ kind: 'thunder-cam', wx: isl.x, wy: isl.y, dur: 1400, dmg, tx2, ty2 });
+          startAnims();
+          log(`轰雷：落雷击穿云层，劈中层 (${tx2},${ty2}) 的最强追兵——${dmg} 人灰飞烟灭（计入下层兵源）。`, 'good');
+          break;
+        }
+        case 'chart':
+          S.skyChart = true;
+          got = '中层资源房 / 商店已标记上小地图';
+          pushFx(isl.x, isl.y, 'energy');
+          log('藏宝图：羊皮卷标出中层所有资源房与商店——小地图已永久标记。', 'good');
+          break;
+        case 'beacon':
+          S.beaconDays = (S.beaconDays || 0) + 2;
+          got = '回中层后 2 天内追兵全图可见';
+          pushFx(isl.x, isl.y, 'energy');
+          log('信标：烽火狼烟为你指引——回中层后 2 天内追兵全图可见。', 'good');
+          break;
+        case 'supply':
+          S.gold += 4; S.wood += 8;
+          got = '+4 失落币　+8 木材';
+          pushFx(isl.x, isl.y, 'coin', '+4币');
+          log('军资箱：失落币 +4、木材 +8。', 'good');
+          break;
+        case 'spirit':
+          S.spiritBless = true;
+          got = '下次入渊：初始怨魂 +10';
+          pushFx(isl.x, isl.y, 'heal', '+10魂');
+          log('英灵祭奠：向战死将士酹酒——下次入渊，初始怨魂 +10。', 'good');
+          break;
+        case 'light':
+          S.lightBless = true;
+          got = '下次入渊：初始怨气 -15';
+          pushFx(isl.x, isl.y, 'heal', '-15怨');
+          log('圣辉：天光涤荡心境——下次入渊，初始怨气 -15。', 'good');
+          break;
+        case 'volunteer':
+          S.player.sword += 2; S.player.shield += 1;
+          got = '剑客 +2　盾兵 +1';
+          pushFx(isl.x, isl.y, 'recruit', '+3');
+          log('志愿军：3 名云中义士慕名来投（剑客 +2、盾兵 +1）。', 'good');
+          break;
+        case 'chest':
+          gainTreasure(SKY_POOL);
+          got = `获得宝藏【${S.treasures[S.treasures.length - 1].name}】`;
+          pushFx(isl.x, isl.y, 'dig');
+          break;
+      }
+      if (got) {   // 获得横幅：告诉玩家拿到了什么（轰雷由画中画呈现）
+        pushAnim({ kind: 'boon-get', dur: 1500, name: b.name, color: b.color, text: got });
+        startAnims();
+      }
+      if (typeof tutorialEvent === 'function') tutorialEvent('boon');
+      break;
+    }
     case 'slay':
       if (isl.ferry !== 'alive') { log('本岛摆渡人已死。', 'bad'); break; }
       if (!spend(1)) break;
@@ -180,11 +343,12 @@ function upperAction(act) {
       pushAnim({ kind: 'slay', wx: isl.x, wy: isl.y, dur: 520 });
       startAnims();
       log(`你杀死了本岛的摆渡人，追兵无法经此引渡（${SKY.REGROW_DAYS} 天后重新培养）。注意：你也无法从本岛离开！`, 'bad');
+      if (typeof tutorialEvent === 'function') tutorialEvent('slay');
       break;
     case 'hire': {
       // 雇佣摆渡人（文档）：只花钱不花时间——死者立即回归，健在者本次引渡免费
-      if (S.gold < 8) { log('金币不足（雇佣需 8 金）。', 'bad'); break; }
-      S.gold -= 8;
+      if (S.gold < 5) { log('失落币不足（雇佣需 5）。', 'bad'); break; }
+      S.gold -= 5;
       if (isl.ferry !== 'alive') {
         isl.ferry = 'alive'; isl.regrow = 0;
         pushAnim({ kind: 'hire', wx: isl.x, wy: isl.y, dur: 650 });
@@ -196,28 +360,18 @@ function upperAction(act) {
         startAnims();
         log('雇佣：摆渡人受雇于你，下一次引渡免费（不耗行动点）。', 'good');
       }
-      break;
-    }
-    case 'protect': {
-      if (armyTotal() < SKY.PROTECT_NUM) { log(`兵力不足 ${SKY.PROTECT_NUM}，无法留守。`, 'bad'); break; }
-      if (!spend(2)) break;
-      let n = SKY.PROTECT_NUM;
-      while (n-- > 0) {
-        const t = UNIT_TYPES.reduce((a, b) => (p[a] >= p[b] ? a : b));
-        p[t]--;
-      }
-      isl.guard += SKY.PROTECT_NUM;
-      pushFx(isl.x, isl.y, 'shield');
-      log(`留下 ${SKY.PROTECT_NUM} 名士兵保护摆渡人，敌军无法杀害他。`);
+      if (typeof tutorialEvent === 'function') tutorialEvent('hire');
       break;
     }
     case 'assimilate':
-      if (S.gold < 5) { log('金币不足（同化需 5 金）。', 'bad'); break; }
+      if (isl.assimilated) { log('本岛摆渡人已经是你的人了。', 'bad'); break; }
+      if (S.gold < 5) { log('失落币不足（收服需 5）。', 'bad'); break; }
       if (!spend(2)) break;
       S.gold -= 5;
       U.assimilate = 3; U.enemySlow = 2;
+      isl.assimilated = true;
       pushFx(isl.x, isl.y, 'energy');
-      log('同化摆渡人：你接下来 3 次引渡免费加速，敌军 2 天内无法引渡（-5 金）。', 'good');
+      log('收服摆渡人：3 次免费引渡 + 敌军 2 天无法引渡；本岛摆渡人从此是你的人——不再被猎杀，每日进贡 2 失落币。', 'good');
       break;
     case 'use-crack':
       if (!DEBUG_LAYERS && !isl.crack) break;
@@ -225,37 +379,47 @@ function upperAction(act) {
       else if (!spend(1)) break;
       gotoMid('crack', isl.crack || 3);
       break;
-    case 'use-portal':
-      if (!DEBUG_LAYERS && !isl.portal) break;
-      if (S.freeWarp > 0) { S.freeWarp--; log('【通衢】免费穿梭。', 'good'); }
-      else if (!spend(1)) break;
-      gotoMid('portal', 1);
-      break;
     case 'use-tunnel':
       if (!DEBUG_LAYERS && !isl.tunnel) break;
       if (S.freeWarp > 0) { S.freeWarp--; log('【通衢】免费穿梭。', 'good'); }
       else if (!spend(1)) break;
       enterAbyss();
       break;
-    // 惯性推送：把刚离开的浮岛向指定方向推开（免费，顺/逆追兵方向影响其引渡速度）
-    case 'push-n': case 'push-e': case 'push-s': case 'push-w': {
-      if (U.pushFrom === null) { log('现在没有可推送的浮岛（引渡后可推送一次）。', 'bad'); break; }
-      const dirMap = { 'push-n': [0, -1], 'push-e': [1, 0], 'push-s': [0, 1], 'push-w': [-1, 0] };
+    // 摆渡人协令·推岛：1 行动点，把 6 格内一座摆渡人健在的浮岛向 8 方向之一推 2.0 格
+    case 'isle-push':
+      if (isl.ferry !== 'alive') { log('本岛摆渡人已死，无法协令推岛。', 'bad'); break; }
+      if (S.ap < 1) { log('行动点不足（推岛需 1 点）。', 'bad'); noApFx(); break; }
+      U.pushMode = true; U.pushSel = null;
+      log('推岛：点击 6 格范围内一座摆渡人健在的浮岛（虚线青圈为可选目标）。', 'day');
+      render();
+      break;
+    case 'pi-x':
+      U.pushSel = null; U.pushMode = false;
+      log('取消推岛。');
+      buildActionPanel(); render();
+      break;
+    case 'pi-n': case 'pi-ne': case 'pi-e': case 'pi-se':
+    case 'pi-s': case 'pi-sw': case 'pi-w': case 'pi-nw': {
+      if (U.pushSel === null) break;
+      const R2 = Math.SQRT1_2;
+      const dirMap = { 'pi-n': [0, -1], 'pi-ne': [R2, -R2], 'pi-e': [1, 0], 'pi-se': [R2, R2],
+                       'pi-s': [0, 1], 'pi-sw': [-R2, R2], 'pi-w': [-1, 0], 'pi-nw': [-R2, -R2] };
       const [dx, dy] = dirMap[act];
-      const target = skyIsl(U.pushFrom);
-      let moved = 0;
-      for (const step of [1.5, 1.0, 0.5]) {
-        const nx = Math.min(14, Math.max(0.5, target.x + dx * step));
-        const ny = Math.min(7, Math.max(0.5, target.y + dy * step));
-        if (U.islands.every(i => i.id === target.id || Math.hypot(i.x - nx, i.y - ny) >= 1.2)) {
-          target.x = nx; target.y = ny; moved = step; break;
-        }
-      }
+      const target = skyIsl(U.pushSel);
+      const tx0 = target.x, ty0 = target.y;
+      const moved = slideIsland(target, dx, dy, SKY.PUSH_DIST);
       if (!moved) { log('四周拥挤，浮岛推不动。', 'bad'); break; }
-      target.drift = { dx: dx * moved, dy: dy * moved };
-      U.pushFrom = null;
-      const dn = { 'push-n': '北', 'push-e': '东', 'push-s': '南', 'push-w': '西' }[act];
-      log(`惯性推送：浮岛 #${target.id} 向${dn}漂移 ${moved} 格。追兵顺流加速、逆流减速！`);
+      if (!spend(1)) break;
+      U.pushSel = null;
+      // 协令动画：本岛摆渡人发令 → 光球传信 → 目标岛接收后滑出
+      pushAnim({ kind: 'isle-push', isl: target.id, px: isl.x, py: isl.y,
+                 fx: tx0, fy: ty0, tx: target.x, ty: target.y, dur: 1300 });
+      startAnims();
+      const dn = { 'pi-n': '北', 'pi-ne': '东北', 'pi-e': '东', 'pi-se': '东南',
+                   'pi-s': '南', 'pi-sw': '西南', 'pi-w': '西', 'pi-nw': '西北' }[act];
+      log(`摆渡人协令：浮岛 #${target.id} 向${dn}推移 ${moved.toFixed(1)} 格。`);
+      if (typeof tutorialEvent === 'function') tutorialEvent('push');
+      buildActionPanel(); render();
       break;
     }
   }
@@ -271,27 +435,27 @@ function upperEndDay() {
       isl.ferry = 'alive';
       log(`浮岛 #${isl.id} 的摆渡人培养完成。`);
     }
-    if (isl.guard > 0 && isl.ferry === 'alive') tribute += 2;
+    if (isl.assimilated && isl.ferry === 'alive') tribute += 2;
   }
   if (tribute > 0) {
     const tg = resBonus(tribute);
     S.gold += tg;
-    log(`受保护的摆渡人小岛进贡：金币 +${tg}（现 ${S.gold}）。`, 'good');
+    log(`收服的摆渡人小岛进贡：失落币 +${tg}（现 ${S.gold}）。`, 'good');
   }
   // 敌军行动
   const posBefore = {};
   for (const e of U.enemies) posBefore[e.id] = e.isl;
   if (U.enemySlow > 0) {
     U.enemySlow--;
-    log(`【同化】生效，敌军今日无法引渡（剩 ${U.enemySlow} 天）。`);
+    log(`【收服】生效，敌军今日无法引渡（剩 ${U.enemySlow} 天）。`);
   } else {
-    // 传送阵吸引：追兵改向传送阵浮岛
+    // 裂缝吸引：追兵改向裂缝浮岛
     let targetIsl = skyIsl(U.playerIsl);
     if (U.lureTurns > 0) {
       U.lureTurns--;
-      const portalIsl = U.islands.find(i => i.portal);
-      if (portalIsl) targetIsl = portalIsl;
-      log(`【传送阵吸引】追兵被引向传送阵浮岛（剩 ${U.lureTurns} 天）。`);
+      const crackIsl = U.islands.find(i => i.crack > 0);
+      if (crackIsl) targetIsl = crackIsl;
+      log(`【裂缝吸引】追兵被引向裂缝浮岛（剩 ${U.lureTurns} 天）。`);
     }
     for (const e of U.enemies) {
       const from = skyIsl(e.isl);
@@ -299,22 +463,15 @@ function upperEndDay() {
       if (from.ferry !== 'alive') continue; // 摆渡人被杀，困住
       // 敌军顺带扼杀通往特异兵种岛的摆渡人（文档；不沉之誓免疫）
       if (!U.oath && Math.random() < 0.25) {
-        const special = U.islands.find(i => i.type !== 'normal' && i.ferry === 'alive' && i.guard === 0
-          && skyDist(from, i) <= SKY.ENEMY_RANGE);
+        const special = U.islands.find(i => i.type !== 'normal' && i.ferry === 'alive' && !i.assimilated
+          && skyDist(from, i) <= skyEnemyRange());
         if (special) {
           special.ferry = 'dead'; special.regrow = SKY.REGROW_DAYS;
           log(`敌军 #${e.id} 杀死了浮岛 #${special.id}（特异兵种岛）的摆渡人！`, 'bad');
         }
       }
-      // 向目标引渡（惯性推送：漂移方向与追击方向顺/逆影响引渡速度）
-      let range = SKY.ENEMY_RANGE;
-      if (from.drift) {
-        const gx = targetIsl.x - from.x, gy = targetIsl.y - from.y;
-        const gl = Math.hypot(gx, gy) || 1, dl = Math.hypot(from.drift.dx, from.drift.dy) || 1;
-        const dot = (gx * from.drift.dx + gy * from.drift.dy) / (gl * dl);
-        if (dot > 0.3) range *= 1.5;        // 顺流加速
-        else if (dot < -0.3) range *= 0.5;  // 逆流减速
-      }
+      // 向目标引渡（距离随重返上层递增；浮岛被反冲/协令推远可真实甩尾）
+      const range = skyEnemyRange();
       let best = null, bd = skyDist(from, targetIsl);
       for (const isl of U.islands) {
         if (isl.id === e.isl || isl.ferry !== 'alive') continue;
@@ -324,7 +481,6 @@ function upperEndDay() {
       }
       if (best) e.isl = best.id;
     }
-    for (const isl of U.islands) isl.drift = null;   // 漂移效果仅当日有效
   }
   // 敌军引渡动画
   for (const e of U.enemies) {
@@ -353,9 +509,18 @@ function upperEndDay() {
 function skyCamera() {
   const U = S.upper;
   const from = skyIsl(U.playerIsl);
-  T = Math.min(VW / 7.5, VH / 4.2);
-  OX = VW * 0.44 - (from.x + from.y * PROJ_DX) * T;
-  OY = VH * 0.42 - from.y * PROJ_DY * T + 20;
+  // 飞渡动画期间追踪木筏的视觉位置（与木筏同一缓动），相机与部队同节拍
+  let wx = from.x, wy = from.y;
+  const fa = anims.find(a => a.kind === 'ferry');
+  if (fa) {
+    const t = Math.min(1, Math.max(0, (nowMs() - fa.start) / fa.dur));
+    const e = t * (2 - t);
+    wx = fa.fx + (fa.tx - fa.fx) * e;
+    wy = fa.fy + (fa.ty - fa.fy) * e;
+  }
+  const tT = Math.min(VW / 7.5, VH / 4.2);
+  camSet(VW * 0.44 - (wx + wy * PROJ_DX) * tT,
+         VH * 0.42 - wy * PROJ_DY * tT + 20, tT);
 }
 
 /* 不规则岛形轮廓（按岛 id 固定种子，14 边形扰动） */
@@ -412,10 +577,39 @@ function drawSkyMap() {
   }
 
   const from = skyIsl(U.playerIsl);
+  // 视野内敌军的可达岛集合与连线（红圈 + 红色虚线：标明哪支追兵明日能到哪座岛）
+  const threat = new Set();
+  const threatLines = [];
+  {
+    const eRange = skyEnemyRange();
+    const vision = SKY.COST_DIST[2] * (U.ferryBoost ? 1.5 : 1);
+    for (const e of U.enemies) {
+      const ei = skyIsl(e.isl);
+      if (skyDist(from, ei) > vision) continue;      // 视野外不警示
+      if (ei.ferry !== 'alive') continue;            // 岛已锚定，跳不走
+      for (const j of U.islands) {
+        if (j.id === e.isl || j.ferry !== 'alive') continue;
+        if (skyDist(ei, j) <= eRange) { threat.add(j.id); threatLines.push([ei, j]); }
+      }
+    }
+  }
+  // 红色虚线连线（画在岛体之下，端点被岛遮住）
+  ctx.strokeStyle = 'rgba(200,60,50,.4)';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([5, 5]);
+  for (const [ei, j] of threatLines) {
+    const [eox, eoy] = isleDrawOffset(ei);
+    const [jox, joy] = isleDrawOffset(j);
+    const [x1, y1] = proj(ei.x + eox, ei.y + eoy);
+    const [x2, y2] = proj(j.x + jox, j.y + joy);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  }
+  ctx.setLineDash([]);
   const sorted = U.islands.slice().sort((a, b) => a.y - b.y);
   for (const isl of sorted) {
     const sizeK = 0.88 + ((isl.id * 37 % 23) / 23) * 0.3;
-    const [cx, cy] = proj(isl.x, isl.y);
+    const [sxo, syo] = isleDrawOffset(isl);
+    const [cx, cy] = proj(isl.x + sxo, isl.y + syo);
     const rx = T * 0.55 * sizeK, ry = T * 0.24 * sizeK;
     const slab = T * 0.15 * sizeK;
     // 浮岛投影
@@ -448,19 +642,35 @@ function drawSkyMap() {
     // 可达/当前高亮
     const d = skyDist(from, isl);
     const cost = ferryCost(d);
+    // 沿岛缘贴边描线（与顶面同一轮廓、线骑在边缘上，内外各占一半）
+    const edgeStroke = (color, lw, dash) => {
+      const ep = islandOutline(isl, cx, cy, rx, ry, 0);
+      ctx.strokeStyle = color; ctx.lineWidth = lw;
+      if (dash) ctx.setLineDash(dash);
+      ctx.beginPath();
+      ep.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+      ctx.closePath(); ctx.stroke();
+      if (dash) ctx.setLineDash([]);
+    };
     if (isl.id === U.playerIsl) {
-      ctx.strokeStyle = '#d9a441'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.ellipse(cx, cy, rx + 4, ry + 3, 0, 0, Math.PI * 2); ctx.stroke();
+      // 金圈 = 当前所在岛（紧贴岛缘）
+      edgeStroke('#d9a441', 3);
     } else if (!S.over && from.ferry === 'alive' && cost !== null && cost <= S.ap) {
-      ctx.strokeStyle = 'rgba(90,140,200,.6)'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.ellipse(cx, cy, rx + 3, ry + 2, 0, 0, Math.PI * 2); ctx.stroke();
+      // 蓝圈 = 当前行动点可引渡到达的浮岛
+      edgeStroke('rgba(90,140,200,.75)', 3);
     }
+    // 追兵可达警示（红圈，紧贴岛缘）
+    if (threat.has(isl.id)) edgeStroke('rgba(200,60,50,.85)', 3.5);
+    // 推岛模式：可选目标青色虚线；已选目标亮青线（均紧贴岛缘）
+    if (U.pushMode && isl.id !== U.playerIsl && isl.ferry === 'alive' && d <= SKY.PUSH_RANGE)
+      edgeStroke('rgba(60,160,170,.85)', 2.5, [5, 4]);
+    if (U.pushSel === isl.id) edgeStroke('#2a9aa8', 3.5);
     if (U.hoverIsl === isl.id) {
       ctx.fillStyle = 'rgba(255,255,255,.2)';
       ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
     }
     // 天照之眼：永久标记金色特异岛与传送阵岛
-    if (U.revealed && (isl.type !== 'normal' || isl.portal)) {
+    if (U.revealed && (isl.type !== 'normal' || isl.crack > 0)) {
       ctx.strokeStyle = 'rgba(138,79,176,.85)'; ctx.lineWidth = 2;
       ctx.setLineDash([4, 4]);
       ctx.beginPath(); ctx.ellipse(cx, cy, rx + 7, ry + 6, 0, 0, Math.PI * 2); ctx.stroke();
@@ -476,6 +686,15 @@ function drawSkyMap() {
       ctx.fillText(isl.type === 'dragoon' ? '龙骑士' : '投弹手', cx + T * 0.12, my + 5);
       my += 14;
     }
+    if (isl.boon) {
+      const bc = skyBoon(isl.boon).color;
+      ctx.save(); ctx.translate(cx, my + 4); ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = bc; ctx.fillRect(-4.5, -4.5, 9, 9);
+      ctx.strokeStyle = 'rgba(255,251,232,.9)'; ctx.lineWidth = 1.4;
+      ctx.strokeRect(-4.5, -4.5, 9, 9);
+      ctx.restore();
+      my += 15;
+    }
     if (isl.treasure) { drawIcon(cx, my + 4, T / 62, 'chest'); my += 19; }
     if (isl.crack) {
       drawIcon(cx, my + 4, T / 62, 'crack');
@@ -487,15 +706,6 @@ function drawSkyMap() {
     if (isl.tunnel) { drawIcon(cx, my + 4, T / 62, 'tunnel'); my += 19; }
     ctx.font = '9px sans-serif'; ctx.fillStyle = 'rgba(70,60,30,.6)';
     ctx.fillText(`#${isl.id}`, cx, cy + ry * 0.75);
-    // 惯性推送：漂移指示箭头
-    if (isl.drift) {
-      const dl = Math.hypot(isl.drift.dx, isl.drift.dy) || 1;
-      const ax = cx + isl.drift.dx / dl * rx * 1.4, ay = cy + isl.drift.dy / dl * rx * 1.4;
-      ctx.strokeStyle = '#8a4fb0'; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(ax, ay); ctx.stroke();
-      ctx.fillStyle = '#8a4fb0';
-      ctx.beginPath(); ctx.arc(ax, ay, 3, 0, Math.PI * 2); ctx.fill();
-    }
 
     // 摆渡人
     if (isl.ferry === 'alive') {
@@ -504,9 +714,9 @@ function drawSkyMap() {
       ctx.font = '9px sans-serif'; ctx.fillStyle = '#a04030';
       ctx.fillText(`摆渡人培养中 ${isl.regrow}天`, cx, cy + ry * 0.5);
     }
-    if (isl.guard > 0) {
-      ctx.font = '9px sans-serif'; ctx.fillStyle = '#2c4f84';
-      ctx.fillText(`守军${isl.guard}`, cx + rx * 0.5, cy);
+    if (isl.assimilated) {
+      ctx.font = '9px sans-serif'; ctx.fillStyle = '#3d8b4f';
+      ctx.fillText('已收服', cx + rx * 0.5, cy);
     }
 
     // 士兵（含移动动画偏移；引渡途中军队在筏上，不画岛上队列）
@@ -533,18 +743,31 @@ function drawSkyMap() {
         ? anims.find(a => a.kind === 'walk-player')
         : anims.find(a => a.kind === 'walk-enemy' && a.id === grp.id);
       if (wa) [ox, oy] = walkOffset(wa);
-      const [bcx, bcy] = proj(isl.x + ox, isl.y + oy);
+      const [bcx, bcy] = proj(isl.x + ox + sxo, isl.y + oy + syo);
+      // 编队按岛宽自适应：5 列居中于岛心，列距 0.19rx（含兵宽总宽约 0.9rx），
+      // 行高压缩、整体上移——任何岛型都不出岛沿
+      const spread = Math.min(T * 0.14, rx * 0.19);
+      const x0 = bcx - 2 * spread;
+      const sy = bcy - ry * 0.02;
       for (let i = 0; i < grp.kinds.length; i++) {
         const k = gi++;
         const col = k % 5, row = Math.floor(k / 5);
-        drawSoldier(bcx - rx * 0.45 + col * T * 0.16, bcy + ry * 0.25 + row * T * 0.12, T / 95, grp.kinds[i]);
+        drawSoldier(x0 + col * spread, sy + row * T * 0.11, T / 100, grp.kinds[i]);
       }
       const last = gi - 1;
       ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left';
       ctx.fillStyle = grp.enemy ? '#a03024' : '#2c4f84';
       ctx.fillText(String(grp.count) + (grp.enemy && grp.type ? '·' + TYPE_CN[grp.type][0] : ''),
-        bcx - rx * 0.45 + (last % 5) * T * 0.16 + T * 0.12,
-        bcy + ry * 0.25 + Math.floor(last / 5) * T * 0.12);
+        x0 + (last % 5) * spread + T * 0.11,
+        sy + Math.floor(last / 5) * T * 0.11);
+    }
+    // 主帅立于阵前中央：最后绘制，保证同岛有敌军时也不被盖住
+    if (isl.id === U.playerIsl && armyTotal() > 0 && !ferryA && S.commander && typeof drawCommander === 'function') {
+      let ox = 0, oy = 0;
+      const wa = anims.find(a => a.kind === 'walk-player');
+      if (wa) [ox, oy] = walkOffset(wa);
+      const [bcx, bcy] = proj(isl.x + ox + sxo, isl.y + oy + syo);
+      drawCommander(bcx, bcy + ry * 0.2 + T * 0.14, T / 95 * 1.1, S.commander);
     }
     // 引渡三段式：登筏收拢（旧岛）/ 下筏散开（新岛）
     if (ferryA && armyTotal() > 0) {
@@ -570,17 +793,38 @@ function drawFerryGroup(cx, cy, rx, ry, mode, e) {
     const n = total <= MAX ? S.player[t] : Math.round(MAX * S.player[t] / total);
     for (let i = 0; i < n; i++) kinds.push(t);
   }
-  const raftX = cx - rx * 0.45 + 2 * T * 0.16, raftY = cy + ry * 0.25 + T * 0.05;
+  const spread = Math.min(T * 0.16, rx * 0.26);
+  const raftX = cx, raftY = cy + ry * 0.25 + T * 0.05;
   ctx.save();
   if (mode === 'board') ctx.globalAlpha = 1 - e * 0.85;
   kinds.forEach((k, i) => {
     const col = i % 5, row = Math.floor(i / 5);
-    let sx = cx - rx * 0.45 + col * T * 0.16, sy = cy + ry * 0.25 + row * T * 0.12;
+    let sx = cx - 2 * spread + col * spread, sy = cy + ry * 0.25 + row * T * 0.12;
     if (mode === 'board') { sx += (raftX - sx) * e; sy += (raftY - sy) * e; }
     else { sx = raftX + (sx - raftX) * e; sy = raftY + (sy - raftY) * e; }
     drawSoldier(sx, sy, T / 95, k);
   });
   ctx.restore();
+}
+
+/* 推岛方向弹窗：选定目标岛后弹出罗盘，不占行动面板 */
+function showPushModal() {
+  const m = $('#push-modal');
+  if (!m || !m.classList) return;
+  if (!m.dataset.bound) {
+    m.dataset.bound = '1';
+    m.querySelectorAll('button[data-dir]').forEach(b => b.addEventListener('click', () => {
+      hidePushModal();
+      upperAction(b.dataset.dir);
+    }));
+    const c = $('#btn-push-cancel');
+    if (c && c.addEventListener) c.addEventListener('click', () => { hidePushModal(); upperAction('pi-x'); });
+  }
+  m.classList.remove('hidden');
+}
+function hidePushModal() {
+  const m = $('#push-modal');
+  if (m && m.classList) m.classList.add('hidden');
 }
 
 function skyClick(mx, my) {
@@ -592,7 +836,23 @@ function skyClick(mx, my) {
     const d = Math.hypot(mx - cx, my - cy) / (T * 0.55);
     if (d < bd) { bd = d; best = isl; }
   }
-  if (!best || bd > 1.3) return;
+  if (!best || bd > 1.3) {
+    if (U.pushMode) { U.pushMode = false; log('取消推岛。'); render(); }
+    return;
+  }
+  if (typeof scenGateIsl === 'function' && !scenGateIsl(best.id)) { render(); return; }   // 教学引导：只放行目标岛
+  // 推岛模式：选定要推的浮岛（不能推脚下之岛；目标岛摆渡人需健在；6 格内）
+  if (U.pushMode) {
+    U.pushMode = false;
+    if (best.id === U.playerIsl) { log('不能推自己脚下的浮岛。', 'bad'); render(); return; }
+    if (best.ferry !== 'alive') { log(`浮岛 #${best.id} 的摆渡人已死，岛已锚定，推不动。`, 'bad'); render(); return; }
+    if (skyDist(skyIsl(U.playerIsl), best) > SKY.PUSH_RANGE) { log('超出摆渡人协令范围（6 格）。', 'bad'); render(); return; }
+    U.pushSel = best.id;
+    log(`已选定浮岛 #${best.id}，在弹窗罗盘选择推送方向。`);
+    showPushModal();
+    buildActionPanel(); render();
+    return;
+  }
   if (best.id === U.playerIsl) { S.selected = null; render(); return; }
   skyMove(best.id);
 }
@@ -602,30 +862,32 @@ UI.upper = {
   name: '上层 · 天空之城',
   buttons: [
     ['train-atk', '训练·攻击 (1)'], ['train-def', '训练·防御 (1)'],
-    ['expand', '扩充兵种 (2+4金)'], ['dig', '挖宝 (2)'],
-    ['slay', '屠戮摆渡人 (1)'], ['protect', '保护摆渡人 (2)'],
-    ['hire', '雇佣摆渡人 (0+8金)'],
-    ['assimilate', '同化摆渡人 (2+5金)'],
-    ['push-n', '推送·北 (0)'], ['push-s', '推送·南 (0)'],
-    ['push-e', '推送·东 (0)'], ['push-w', '推送·西 (0)'],
-    ['use-crack', '下潜裂缝 (1)'], ['use-portal', '使用传送阵 (1)'],
+    ['expand', '扩充特异兵 (3币)'], ['dig', '挖宝 (2)'], ['claim-boon', '领取天恩 (0)'],
+    ['hire-sword', '雇佣剑客 (2币)'], ['hire-shield', '雇佣盾兵 (2币)'],
+    ['slay', '屠戮摆渡人 (1)'],
+    ['hire', '雇佣摆渡人 (0+5币)'],
+    ['assimilate', '收服摆渡人 (2+5币)'],
+    ['isle-push', '推送小岛 (1)'],
+    ['use-crack', '下潜裂缝 (1)'],
     ['use-tunnel', '进入暗黑甬道 (1)'],
   ],
   can(act) {
     const isl = skyIsl(S.upper.playerIsl);
     switch (act) {
-      case 'expand': return isl.type !== 'normal';
+      case 'expand': return isl.type !== 'normal' && isl.stock > 0 && S.gold >= 3;
+      case 'hire-sword': case 'hire-shield': return isl.type === 'normal' && isl.mercStock > 0 && S.gold >= 2;
       case 'dig': return isl.treasure;
+      case 'claim-boon': return !!isl.boon;
       case 'slay': return isl.ferry === 'alive';
-      case 'push-n': case 'push-e': case 'push-s': case 'push-w': return S.upper.pushFrom !== null;
+      case 'assimilate': return isl.ferry === 'alive' && !isl.assimilated;
+      case 'isle-push': return isl.ferry === 'alive' && S.ap >= 1 && !S.upper.pushMode && S.upper.pushSel === null;
       case 'use-crack': return DEBUG_LAYERS || isl.crack > 0;
-      case 'use-portal': return DEBUG_LAYERS || isl.portal;
       case 'use-tunnel': return (DEBUG_LAYERS || isl.tunnel) && S.tunnelsUsed < 3;
       default: return true;
     }
   },
   objective() {
-    return '上层：在金色浮岛招募龙骑士/投弹手壮大军力，甩掉追兵后通过 🌀裂缝 或 ✨传送阵 返回中层，直取敌方大本营。点击光环浮岛引渡（近程免费，远程 1~3 点）。';
+    return '上层：在金色浮岛招募龙骑士/投弹手壮大军力，甩掉追兵后通过 🌀裂缝 或 ✨传送阵 返回中层，直取敌方大本营。点击蓝圈浮岛引渡（近程免费，远程 1~3 点）；跃迁会反冲推离出发岛，也可花 1 点协令摆渡人推移他岛。红圈 = 追兵明日可达。';
   },
   info() {
     const isl = skyIsl(S.upper.playerIsl);
@@ -636,8 +898,9 @@ UI.upper = {
     if (isl.crack) tags.push(`${isl.crack} 级裂缝`);
     if (isl.portal) tags.push('传送阵');
     if (isl.tunnel) tags.push('暗黑甬道');
+    if (isl.boon) tags.push(`🎁 天恩·${skyBoon(isl.boon).name}`);
     return `浮岛 #${isl.id}　${tags.length ? tags.join(' · ') : '<span class="dim">普通浮岛</span>'}<br>` +
-      `摆渡人：<b>${isl.ferry === 'alive' ? '健在' : `培养中（${isl.regrow} 天）`}</b>　留守守军 ${isl.guard}<br>` +
+      `摆渡人：<b>${isl.ferry === 'alive' ? '健在' : `培养中（${isl.regrow} 天）`}</b>${isl.assimilated ? '　<b style="color:#3d8b4f">已收服（免猎杀 · 每日进贡 2 币）</b>' : ''}<br>` +
       `同化：免费引渡 ×${S.upper.assimilate}，敌军停滞 ${S.upper.enemySlow} 天`;
   },
   action: upperAction,
@@ -647,10 +910,12 @@ UI.upper = {
 };
 
 /* ---------------- 上层简化说明 ----------------
- * 1. 惯性推送：引渡后可免费把刚离开的浮岛推开 0.5~1.5 格（受间距/边界限制）；
- *    追兵追击方向与漂移同向时引渡速度 ×1.5，反向 ×0.5，当日有效。
- * 2. 敌军每日引渡 4.5 格；会顺杀通往特异兵种岛的摆渡人（25% 概率/天，不沉之誓免疫）。
- * 3. 保护=留守 5 兵永久驻扎（不可回收）；同化=3 次免费引渡+敌军停滞 2 天。
- * 4. 视野简化为“引渡可达范围内的敌军可见”。
- * 5. 上层训练同时提升攻击/防御与引渡距离（+0.25/次，文档“训练士兵（速度）”）。
+ * 1. 跃迁反冲：引渡后出发岛自动向反方向推移（跃迁距离 ×0.3，0.6~2.5 格，受间距/边界限制）。
+ * 2. 推岛：1 行动点，本岛摆渡人协令，把 6 格内一座摆渡人健在的浮岛向 8 方向之一推 2.0 格；
+ *    摆渡人已死的岛 = 锚定岛，推不动、敌军也无法借它引渡（与屠戮摆渡人机制咬合）。
+ * 3. 敌军每日引渡 3.2 格，每次重返上层 +0.4（上限 4.8）；会顺杀通往特异兵种岛的摆渡人
+ *    （25% 概率/天，不沉之誓免疫）。视野内敌军可达的浮岛以红圈警示。
+ * 4. 保护=留守 5 兵永久驻扎（不可回收）；同化=3 次免费引渡+敌军停滞 2 天。
+ * 5. 视野简化为“引渡可达范围内的敌军可见”。
+ * 6. 上层训练同时提升攻击/防御与引渡距离（+0.25/次，文档“训练士兵（速度）”）。
  */

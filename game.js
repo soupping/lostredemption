@@ -1,10 +1,10 @@
 'use strict';
-/* 调试开关：true 时裂缝/传送阵/暗黑甬道按钮全层无条件可用（方便调试，发布前置 false） */
+/* 调试开关：true 时裂缝/暗黑甬道按钮全层无条件可用（方便调试，发布前置 false） */
 const DEBUG_LAYERS = true;
 
 /* =====================================================================
  * 失落救赎 · 网页原型（三层版）
- * 本文件：共享核心 + 中层「大地之殇」+ 层间交接（裂缝/传送阵/暗黑甬道）
+ * 本文件：共享核心 + 中层「大地之殇」+ 层间交接（裂缝/暗黑甬道）
  * 上层见 upper.js，下层见 lower.js。规则依据 lost_redemption.docx，
  * 未明确处采用简化规则（见各文件末注释）
  * ===================================================================== */
@@ -15,17 +15,17 @@ const CONFIG = {
   AP_PER_DAY: 3,
   INIT_SWORD: 20, INIT_SHIELD: 10,
   INIT_WOOD: 20,
-  BASE_CAP: 60,
+  BASE_CAP: 75,
   LIFE_MAX: 150,
-  REST_LIFE: 15,
+  REST_LIFE: 6,           // 休整恢复 < 训练扣损 8：休息是维修工具不是生活方式，任何训练流都在慢性失血
   TRAIN_LIFE: 8,
   RECRUIT_LIFE: 0.5,
   RECRUIT_NUM: 8,
   BREAK_WOOD: 10,
   BREAK_LIFE: 20,
   BUILD_COST: 5,
-  RESPAWN_DAYS: 2,
-  REBUILD_LIFE: 60,
+  RESPAWN_DAYS: 4,
+  REBUILD_LIFE: 60,           // 重建基准生命；每坍塌一次永久 -15（下限 30），反复耗房=地图永久贫瘠
   RETREAT_DAY: 25,             // 撤退点开启日（35 天前后决胜的节奏）
   RETREAT_WARN: 22,            // 撤退点预告日
   SWORD_ATK: 3, SHIELD_DEF: 2, DRAGOON_ATK: 4, BOMBER_ATK: 3.5,
@@ -34,20 +34,20 @@ const CONFIG = {
   ENEMY_NEAR: 1.0,
   ENEMY_FAR: 0.5,
   GARRISON: 3.0,
+  GARRISON_REINF: 4,         // 大本营第 10 天起每日增援（种田流有保质期，攻城宜早）
   VISION: 3,
   FOG_ALPHA: 0.22,            // 已探索区域的压暗程度（未探索区另用奶白薄雾）
   BASE_ALARM: 4,
+  SAFE_LIFE: 120,             // 安全房阈值：生命 >120（养房需休息约 4 天，与普通房拉开差距）
   SAFE_LIFE_COST: 10,
+  SAFE_FREE_DAYS: 3,          // 安全房免费驻扎天数；此后每日行动点税 = 超出天数（递增），付不起即撤回
   DISBAND_NUM: 10,
   DISBAND_MAX: 3,
   RESOURCE_ROOMS: 8,
   SHOPS: 2,                    // 商店房数量（炸弹/宝藏/技能点，用木材交易）
-  MERGE_LIFE: 20,             // 房间生命低于此值将触发合并（墙壁崩塌）
   // 层间交接
-  CRACKS: 3,                   // 裂缝数量（级别 1~3，可带 20%/40%/60% 兵力）
-  PORTALS: 2,                  // 传送阵数量（可带全部兵力，有驻军把守）
-  PORTAL_GUARD: 15,            // 传送阵驻军
-  TUNNELS: 2,                  // 暗黑甬道数量
+  CRACKS: 4,                   // 裂缝数量（级别 1~3 循环：上行携带 40%/60%/80% 兵力，失散喂下层；回中层免费）
+  TUNNELS: 3,                  // 暗黑甬道数量
   ENEMY_REFRESH: 1.2,          // 每次重回本层敌军刷新倍率
   ENEMY_REFRESH_CAP: 1.44,     // 刷新上限（相对初始）
 };
@@ -59,10 +59,11 @@ const S = {
   basePos: null,           // 敌方大本营 {x,y}（距出生点最远的房间）
   day: 1, ap: CONFIG.AP_PER_DAY,
   wood: CONFIG.INIT_WOOD,
-  gold: 8,               // 金币（上层货币）
+  gold: 8,               // 失落币（三层统一货币：上层主产出，中层商店可汇兑木材）
   rooms: [],
   player: { x: 0, y: 0, sword: CONFIG.INIT_SWORD, shield: CONFIG.INIT_SHIELD,
-            dragoon: 0, bomber: 0, atk: 0, def: 0 },
+            dragoon: 0, bomber: 0, atk: 0, def: 0,
+            elite: { sword: 0, shield: 0, dragoon: 0, bomber: 0 } },   // 精锐（点将令）：战力 ×1.4 的在编老兵
   enemies: [],       // 中层敌军 {id,x,y,size,base,guard}
   garrison: 0,
   garrisonType: 'shield',
@@ -76,6 +77,7 @@ const S = {
   skills: { a: 0, b: 0 },  // 主帅专属两条技能线（各 0~3 级），含义随主帅不同
   skillPts: 0,
   freeMoves: 0,        // 疾风：今日剩余免费移动次数
+  enddayArm: false,    // 超编驻扎确认：「结束这一天」二次点击待命
   freeStrike: 0,       // 破军 Lv2：今日剩余免费远程打击次数
   duelUsed: false,     // 破军 Lv3：今日首战 +25% 是否已触发
   freeWarp: 0,         // 通衢 Lv3：今日剩余免费层间穿梭次数
@@ -129,7 +131,7 @@ const COMMANDERS = {
   },
   xuan: {
     name: '玄璜', title: '乾坤之手', color: '#8a6d3b',
-    passive: '积贮：全资源进账 +20%（破墙/挖宝木材、上层金币、下层献宝换兵）',
+    passive: '积贮：全资源进账 +20%（破墙/挖宝木材、上层失落币、下层献宝换兵）',
     lines: {
       a: { name: '筹策', desc: ['每 2 天 +1 行动点', '每日 +1 行动点', '每日 +1，当日未用的 1 点可结转'] },
       b: { name: '通衢', desc: ['层间穿梭带兵 +10%', '下层探索值获取 +50%', '每日 1 次免费穿梭；入下层时间流逝减半'] },
@@ -170,15 +172,24 @@ function edgeOpen(ax, ay, bx, by) {
 function genMap() {
   for (let y = 0; y < CONFIG.H; y++)
     for (let x = 0; x < CONFIG.W; x++)
-      S.rooms.push({ x, y, life: 100, resource: false, collapsed: false, ruined: false, respawn: 0,
-                     edgeBackup: null, mergedWith: null, area: 1,
+      S.rooms.push({ x, y, life: 100, resource: false, collapsed: false, scorched: false, respawn: 0,
+                     edgeBackup: null, mergedWith: null, area: 1, mergedInto: null,
                      camp: false, base: false, crack: 0, portal: false, tunnel: false,
                      partition: null,   // 中央隔断：'h'=挡敌军南北穿行 / 'v'=挡东西穿行
-                     scavenged: false,  // 废墟木屑是否已回收
                      edges: { n: false, e: false, s: false, w: false } });
 
-  // ★ 随机出生点：任意房间皆可出生；大本营放在曼哈顿距离最远的房间
-  const sx = Math.floor(Math.random() * CONFIG.W), sy = Math.floor(Math.random() * CONFIG.H);
+  // ★ 随机出生点：约 4/5 落在距边 ≥2 格的内圈（避免总在边缘开局），约 1/5 落在外圈（保留边缘开局的变数）；
+  // 大本营固定在距出生点曼哈顿最远的房间，驻军 90 起步、逐日增援（长枪）。
+  const mg = Math.min(2, Math.floor(Math.min(CONFIG.W, CONFIG.H) / 4));
+  let sx, sy;
+  if (Math.random() < 0.2) {
+    const ring = S.rooms.filter(r => r.x < mg || r.y < mg || r.x >= CONFIG.W - mg || r.y >= CONFIG.H - mg);
+    const r0 = ring[Math.floor(Math.random() * ring.length)];
+    sx = r0.x; sy = r0.y;
+  } else {
+    sx = mg + Math.floor(Math.random() * (CONFIG.W - mg * 2));
+    sy = mg + Math.floor(Math.random() * (CONFIG.H - mg * 2));
+  }
   S.spawn = { x: sx, y: sy };
   S.player.x = sx; S.player.y = sy;
   let maxD = -1;
@@ -220,16 +231,31 @@ function genMap() {
   for (let i = 0; i < CONFIG.SHOPS; i++) {
     const r = pick();
     r.shop = true;
-    r.shopStock = { bomb: 1, treasure: 1, skill: 1 };
+    r.shopStock = { bomb: 1, treasure: 1, skill: 1, promote: 1, torch: 2, march: 1, caltrop: 2 };
   }
-  for (let i = 0; i < CONFIG.CRACKS; i++) pick().crack = i + 1;        // 级别 1~3
-  for (let i = 0; i < CONFIG.PORTALS; i++) {
-    const r = pick(); r.portal = true;
-    S.enemies.push({ id: 90 + i, x: r.x, y: r.y, size: CONFIG.PORTAL_GUARD,
-                     base: CONFIG.PORTAL_GUARD, guard: true,
-                     type: UNIT_TYPES[Math.floor(Math.random() * UNIT_TYPES.length)] });
-  }
-  for (let i = 0; i < CONFIG.TUNNELS; i++) pick().tunnel = true;
+  // 层间入口：裂缝/甬道强制互相 ≥4 格分散（迷雾里不至于全挤在一个角落）
+  const entrances = [];
+  const pickSpread = (minD) => {
+    for (let tries = 0; tries < 200; tries++) {
+      const r = S.rooms[Math.floor(Math.random() * S.rooms.length)];
+      if (taken.has(idx(r.x, r.y))) continue;
+      if (entrances.every(e => Math.abs(e.x - r.x) + Math.abs(e.y - r.y) >= minD)) {
+        taken.add(idx(r.x, r.y)); entrances.push(r); return r;
+      }
+    }
+    return pick();   // 实在散不开就放弃分散约束
+  };
+  for (let i = 0; i < CONFIG.CRACKS; i++) pickSpread(4).crack = (i % 3) + 1;   // 级别 1~3 循环
+  // （传送阵已移除：上行只走裂缝，单程收税；回中层免费）
+  const pickFar = () => {
+    for (;;) {
+      const r = S.rooms[Math.floor(Math.random() * S.rooms.length)];
+      if (!taken.has(idx(r.x, r.y)) && Math.abs(r.x - sx) + Math.abs(r.y - sy) >= 3) {
+        taken.add(idx(r.x, r.y)); return r;
+      }
+    }
+  };
+  for (let i = 0; i < CONFIG.TUNNELS; i++) pickSpread(4).tunnel = true;
 
   // ★★★ 死胡同策略：识别只有 1 扇门的房间，放置额外资源
   const deadEnds = S.rooms.filter(r => {
@@ -281,6 +307,17 @@ function genMap() {
     r.sealed = true;
     sealedCount++;
     taken.add(idx(r.x, r.y));
+  }
+
+  // ★★★ 天然安全房：1~2 间生命 125~140 的偏远房（离出生点 ≥5、离大本营 ≥3），
+  // 开局即有的战略据点——值不值得绕路抢占是开局的第一个决策
+  const safePool = S.rooms.filter(r => !taken.has(idx(r.x, r.y))
+    && Math.abs(r.x - sx) + Math.abs(r.y - sy) >= 5
+    && Math.abs(r.x - br.x) + Math.abs(r.y - br.y) >= 3)
+    .sort(() => Math.random() - 0.5);
+  for (let i = 0; i < Math.min(2, safePool.length); i++) {
+    safePool[i].life = 125 + Math.floor(Math.random() * 16);
+    taken.add(idx(safePool[i].x, safePool[i].y));
   }
 
   // ★★★ 标记捷径墙：相邻但路径距离 ≥ 5 的墙壁，打破可大幅缩短行军
@@ -413,142 +450,234 @@ function unitSVG(type) {
 }
 
 /* ---------------- 房间生命力系统 ---------------- */
+/* 合并组（主动破墙融合）：全组共用主格的生命与面积。主格 mergedInto=null；
+ * 被并格 mergedInto 指向主格坐标（链式跟随到根）。 */
+function masterRoom(r) {
+  let guard = 0;
+  while (r.mergedInto && guard++ < 100) r = room(r.mergedInto.x, r.mergedInto.y);
+  return r;
+}
+/* 合并组全部格子（含主格） */
+function groupCells(m) {
+  return S.rooms.filter(c => !c.collapsed && masterRoom(c) === m);
+}
+/* 玩家所在合并组（废墟中无有效组格：自身一格即"组"，否则会困死在废墟里） */
+function playerGroup() {
+  const g = groupCells(masterRoom(room(S.player.x, S.player.y)));
+  return g.length ? g : [room(S.player.x, S.player.y)];
+}
+/* 大房间立足点：取每个横条/竖条（行/列内的最大连续段）的中心作候选，
+ * 站离全组几何平均点最近的那个（规则矩形 = 几何中心；L 形等异形 = 最近条带中心） */
+function groupStandPoint(m) {
+  const cells = groupCells(m);
+  if (!cells.length) return { x: m.x + 0.5, y: m.y + 0.5 };   // 废墟等无格组：站本格中心
+  const cx = cells.reduce((s, c) => s + c.x + 0.5, 0) / cells.length;
+  const cy = cells.reduce((s, c) => s + c.y + 0.5, 0) / cells.length;
+  if (cells.length === 1) return { x: cx, y: cy };
+  const cands = [];
+  const rows = {}, cols = {};
+  for (const c of cells) { (rows[c.y] = rows[c.y] || []).push(c); (cols[c.x] = cols[c.x] || []).push(c); }
+  const runCenters = (list, horiz) => {
+    list.sort((a, b) => horiz ? a.x - b.x : a.y - b.y);
+    let run = [list[0]];
+    for (let i = 1; i <= list.length; i++) {
+      const cont = i < list.length && (horiz ? list[i].x === list[i - 1].x + 1 : list[i].y === list[i - 1].y + 1);
+      if (cont) { run.push(list[i]); continue; }
+      cands.push(horiz
+        ? { x: (run[0].x + run[run.length - 1].x + 1) / 2, y: run[0].y + 0.5 }
+        : { x: run[0].x + 0.5, y: (run[0].y + run[run.length - 1].y + 1) / 2 });
+      run = [list[i]];
+    }
+  };
+  for (const l of Object.values(rows)) runCenters(l, true);
+  for (const l of Object.values(cols)) runCenters(l, false);
+  let best = cands[0], bd = Infinity;
+  for (const c of cands) {
+    const d = Math.hypot(c.x - cx, c.y - cy);
+    if (d < bd) { bd = d; best = c; }
+  }
+  return best;
+}
 function roomCap(r) {
-  if (r.ruined) return 0;
+  const m = masterRoom(r);
   // 容量 = 基准 × 生命% × 格数（融合的大房间驻兵更多）
-  return Math.max(0, Math.floor(CONFIG.BASE_CAP * r.life / 100 * (r.area || 1)));
+  return Math.max(0, Math.floor(CONFIG.BASE_CAP * m.life / 100 * (m.area || 1)));
 }
 function armyTotal() { return S.player.sword + S.player.shield + S.player.dragoon + S.player.bomber; }
 
 function damageRoom(r, amount, reason) {
-  if (r.collapsed || r.ruined) return;
+  r = masterRoom(r);   // 合并组共担损伤（打到任何一格都记在主房头上）
+  if (r.collapsed) return;
   const t0 = roomTier(r.life);
   r.life = Math.max(0, r.life - amount);
   const t1 = roomTier(r.life);
   if (t1 > t0 && r.life > 0)
     log(`房间 (${r.x},${r.y}) 状态恶化：「${TIER_NAME[t0]}」→「${TIER_NAME[t1]}」。`, 'bad');
+  // 生命归零 = 坍塌（空地 4 天后重建，重建生命逐次衰减）；
+  // 不分死因一律坍塌——炸弹焦土是全游戏唯一的不可逆毁坏（见 scorchRoom）。
   if (r.life <= 0) collapseRoom(r, reason);
-  else if (r.life <= CONFIG.MERGE_LIFE && !r.base) mergeRoom(r, reason);
 }
 
 function collapseRoom(r, reason = '') {
+  r = masterRoom(r);
   if (r.collapsed) return;
-  r.edgeBackup = { ...r.edges };      // 坍塌前墙型快照，重建时恢复（防止地图逐渐紊乱）
-  r.collapsed = true;
-  r.life = 0;
-  r.resource = false; r.camp = false; r.sealed = false; r.deadEnd = false; r.shortcut = false;
-  r.partition = null;
-  r.respawn = CONFIG.RESPAWN_DAYS;
-  for (const [d, [dx, dy]] of Object.entries(DIRS)) {
-    const nx = r.x + dx, ny = r.y + dy;
-    if (inMap(nx, ny)) {
-      S.brokenEdges.delete(edgeKey(r.x, r.y, nx, ny));
-      setEdge(r.x, r.y, nx, ny, false);
+  // 合并组整体坍塌（大房间同生共死）
+  const cells = r.area > 1 ? groupCells(r) : [r];
+  for (const c of cells) {
+    c.edgeBackup = { ...c.edges };      // 坍塌前墙型快照，重建时恢复（防止地图逐渐紊乱）
+    c.collapsed = true;
+    c.life = 0;
+    c.resource = false; c.camp = false; c.caltrop = false; c.sealed = false; c.deadEnd = false; c.shortcut = false;
+    c.partition = null;
+    c.mergedInto = null;
+    c.area = 1;
+    c.respawn = CONFIG.RESPAWN_DAYS;
+    c.rebuilds = (c.rebuilds || 0) + 1;   // 坍塌计数：重建生命逐次衰减，反复耗房=这块地永久贫瘠
+    for (const [d, [dx, dy]] of Object.entries(DIRS)) {
+      const nx = c.x + dx, ny = c.y + dy;
+      if (inMap(nx, ny)) {
+        S.brokenEdges.delete(edgeKey(c.x, c.y, nx, ny));
+        setEdge(c.x, c.y, nx, ny, false);
+      }
     }
   }
-  log(`房间 (${r.x},${r.y}) 生命力归零，坍塌了！${reason}（${CONFIG.RESPAWN_DAYS} 天后空地将重建）`, 'bad');
-  if (S.layer === 'mid') pushFx(r.x + 0.5, r.y + 0.5, 'boom', '', 750);
+  log(`房间 (${r.x},${r.y}) 生命力归零，坍塌了！${reason}${cells.length > 1 ? `（合并的 ${cells.length} 格一同坍塌）` : ''}（${CONFIG.RESPAWN_DAYS} 天后空地将重建）`, 'bad');
+  if (S.layer === 'mid') for (const c of cells) pushFx(c.x + 0.5, c.y + 0.5, 'boom', '', 750);
   S.enemies = S.enemies.filter(e => {
-    if (e.x === r.x && e.y === r.y) {
+    if (cells.some(c => c.x === e.x && c.y === e.y)) {
       S.deadTotal += e.size;          // 活埋的敌军计入累计战死（下层怨魂军团的兵源）
       log(`一支 ${e.size} 人的敌军被活埋在坍塌的房间里！（计入下层兵源）`, 'good');
       return false;
     }
     return true;
   });
-  if (S.layer === 'mid' && S.player.x === r.x && S.player.y === r.y) {
+  if (S.layer === 'mid' && cells.some(c => c.x === S.player.x && c.y === S.player.y)) {
     killArmy();
     defeat('天道难违', '房间坍塌，你的军队被尽数埋葬，只余主帅一人。');
   }
 }
 
-/* 房间合并：生命过低时打破与邻房之间的墙壁，两房永久融合为大房间。
- * 废墟（被并方）永久成为开放通道、不再重建；吸收方格数 +1，
- * 容量 = 60 × 生命% × 格数（大房间可驻大军、适合大会战）。 */
-function mergeRoom(r, reason) {
-  if (r.ruined) return;
-  // 找有墙壁相隔（无门）的相邻房间
-  const candidates = [];
-  for (const [d, [dx, dy]] of Object.entries(DIRS)) {
-    const nx = r.x + dx, ny = r.y + dy;
-    if (inMap(nx, ny) && !room(nx, ny).collapsed && !room(nx, ny).ruined && !r.edges[d]) {
-      candidates.push(room(nx, ny));
+/* 炸弹焦土：整房（含合并组）永久焚毁——活埋房内所有单位，地块化为焦土，
+ * 永不重建、永不可通行。与坍塌（会重建）不同：这是在地图上做减法的终极手段。 */
+function scorchRoom(r, reason = '') {
+  r = masterRoom(r);
+  if (r.collapsed) return;
+  const cells = r.area > 1 ? groupCells(r) : [r];
+  for (const c of cells) {
+    c.collapsed = true;      // 复用坍塌的禁行/绘制通路
+    c.scorched = true;       // 但焦土永不重建
+    c.life = 0;
+    c.resource = false; c.camp = false; c.caltrop = false; c.sealed = false; c.deadEnd = false; c.shortcut = false;
+    c.partition = null;
+    c.mergedInto = null;
+    c.area = 1;
+    for (const [d, [dx, dy]] of Object.entries(DIRS)) {
+      const nx = c.x + dx, ny = c.y + dy;
+      if (inMap(nx, ny)) {
+        S.brokenEdges.delete(edgeKey(c.x, c.y, nx, ny));
+        setEdge(c.x, c.y, nx, ny, false);
+      }
     }
   }
-  if (candidates.length === 0) {
-    // 没有墙壁相隔的邻房（全是门），正常坍塌
-    collapseRoom(r, reason);
-    return;
-  }
-  const absorber = candidates[Math.floor(Math.random() * candidates.length)];
-  r.mergedWith = { x: absorber.x, y: absorber.y };  // 记录归属（信息展示用）
-  // ★ 打破两者之间的墙壁（永久通道）
-  setEdge(r.x, r.y, absorber.x, absorber.y, true);
-  // ★ 生命按面积加权平均：合并是继承不是治愈，烂房会拖累好房
-  const totalArea = absorber.area + r.area;
-  absorber.life = Math.min(CONFIG.LIFE_MAX,
-    Math.round((absorber.life * absorber.area + r.life * r.area) / totalArea * 10) / 10);
-  absorber.area = totalArea;
-  r.area = 0;                            // 格数权重永久移交吸收方
-  // 开放该房间所有墙壁（成为可穿行的废墟空间）
-  for (const d of Object.keys(r.edges)) {
-    const [dx, dy] = DIRS[d];
-    const nx = r.x + dx, ny = r.y + dy;
-    if (inMap(nx, ny) && !room(nx, ny).collapsed && (nx !== absorber.x || ny !== absorber.y)) {
-      setEdge(r.x, r.y, nx, ny, true);
-      S.brokenEdges.delete(edgeKey(r.x, r.y, nx, ny));
+  log(`房间 (${r.x},${r.y}) 被炸成焦土！${reason}${cells.length > 1 ? `（合并的 ${cells.length} 格一同焚毁）` : ''}——此地永不可通行，永不重建。`, 'bad');
+  if (S.layer === 'mid') for (const c of cells) pushFx(c.x + 0.5, c.y + 0.5, 'boom', '', 750);
+  S.enemies = S.enemies.filter(e => {
+    if (cells.some(c => c.x === e.x && c.y === e.y)) {
+      S.deadTotal += e.size;          // 活埋的敌军计入累计战死（下层怨魂军团的兵源）
+      log(`一支 ${e.size} 人的敌军被活埋在焦土之下！（计入下层兵源）`, 'good');
+      return false;
     }
-  }
-  r.ruined = true;
-  r.life = 0;
-  r.resource = false; r.camp = false;
-  r.sealed = false; r.deadEnd = false; r.shortcut = false;
-  r.partition = null;
-  log(`房间 (${r.x},${r.y}) 生命过低（≤${CONFIG.MERGE_LIFE}），墙壁崩塌，与 (${absorber.x},${absorber.y}) 永久融合为大房间（${absorber.area} 格，容量 ${roomCap(absorber)}）！生命按面积加权平均 → ${absorber.life}。`, 'bad');
-  // 如果玩家在里面，移入合并目标
-  if (S.layer === 'mid' && S.player.x === r.x && S.player.y === r.y) {
-    S.player.x = absorber.x; S.player.y = absorber.y;
-    S.selected = absorber;
-    log('房间墙壁崩塌，你的军队移入合并后的房间。', 'bad');
-    enforceCapacity();
-    resolveRoomBattles();
+    return true;
+  });
+  if (S.layer === 'mid' && cells.some(c => c.x === S.player.x && c.y === S.player.y)) {
+    killArmy();
+    defeat('引火自焚', '你在自己脚下引爆了炸弹，军队与房间一同化为焦土。');
   }
 }
 
+/* 主动合并（破墙）：B 组整体并入 A 组，生命按面积加权平均（合并是继承不是治愈）。 */
+function absorbRoom(A, B) {
+  if (A === B || B.collapsed) return;
+  const cells = groupCells(B);
+  const tot = A.area + B.area;
+  A.life = Math.min(CONFIG.LIFE_MAX,
+    Math.round((A.life * A.area + B.life * B.area) / tot * 10) / 10);
+  A.area = tot;
+  for (const c of cells) c.mergedInto = { x: A.x, y: A.y };
+  log(`破墙融合：房间 (${B.x},${B.y}) 并入 (${A.x},${A.y})——大房间 ${A.area} 格，容量 ${roomCap(A)}；生命按面积加权平均 → ${A.life}。`, 'day');
+}
+
+/* 分房（合并组内部造墙）：沿格界把大房间一分为二。
+ * 主格所在侧保留原主格，另一侧独立（生命密度不变）；墙须先在两格之间封好。 */
+function splitRoom(A, wallCellB) {
+  const inGroup = (c) => !c.collapsed && masterRoom(c) === A;
+  // 从主格出发 BFS（只走组内开口）= 留下的一侧
+  const stay = new Set([idx(A.x, A.y)]);
+  const queue = [A];
+  while (queue.length) {
+    const c = queue.pop();
+    for (const [d, [dx, dy]] of Object.entries(DIRS)) {
+      const nx = c.x + dx, ny = c.y + dy;
+      if (!inMap(nx, ny) || stay.has(idx(nx, ny)) || !c.edges[d]) continue;
+      const nc = room(nx, ny);
+      if (!inGroup(nc)) continue;
+      stay.add(idx(nx, ny)); queue.push(nc);
+    }
+  }
+  const others = groupCells(A).filter(c => !stay.has(idx(c.x, c.y)));
+  if (!others.length) return false;
+  const M2 = others.includes(wallCellB) ? wallCellB : others[0];
+  M2.mergedInto = null;
+  M2.area = others.length;
+  M2.life = A.life;
+  for (const c of others) if (c !== M2) c.mergedInto = { x: M2.x, y: M2.y };
+  A.area = stay.size;
+  log(`中间造墙：大房间一分为二——(${M2.x},${M2.y}) 侧独立（${M2.area} 格），生命密度不变（各 ${M2.life}）。`);
+  return true;
+}
+
 function rebuildRooms() {
-  // 只有坍塌的空地块会重建（恢复原墙型）；
-  // 合并产生的废墟是永久融合，不再重建。
+  // 只有坍塌的空地块会重建（恢复原墙型，生命随坍塌次数衰减）；
+  // 废墟（暴力破坏）与焦土（炸弹）永不自动重建——废墟只能靠「清理重建」修复。
   for (const r of S.rooms) {
-    if (!r.collapsed) continue;
+    if (!r.collapsed || r.scorched) continue;   // 焦土永不重建
     r.respawn--;
     if (r.respawn > 0) continue;
     r.collapsed = false;
-    r.life = CONFIG.REBUILD_LIFE;
-    r.scavenged = false;
+    r.life = Math.max(30, CONFIG.REBUILD_LIFE - 15 * Math.max(0, (r.rebuilds || 0) - 1));   // 衰减：60 → 45 → 30（下限）
     for (const [d, [dx, dy]] of Object.entries(DIRS)) {
       const nx = r.x + dx, ny = r.y + dy;
       if (!inMap(nx, ny)) continue;
       if (room(nx, ny).collapsed) continue;
       // 与永久废墟相邻的墙不再重建：废墟的开放性优先，
       // 两侧统一保持打开（否则墙的状态两侧不一致：看着没墙却走不了）
-      if (room(nx, ny).ruined) { setEdge(r.x, r.y, nx, ny, true); continue; }
       setEdge(r.x, r.y, nx, ny, r.edgeBackup ? !!r.edgeBackup[d] : true);
     }
     r.edgeBackup = null;
-    log(`空地块 (${r.x},${r.y}) 上建起了新房间（生命 ${CONFIG.REBUILD_LIFE}，原墙型恢复）。`);
+    log(`空地块 (${r.x},${r.y}) 上建起了新房间（生命 ${r.life}${(r.rebuilds || 0) > 1 ? `，历经 ${r.rebuilds} 次坍塌，已大不如前` : ''}，原墙型恢复）。`);
   }
 }
 
 function killArmy() {
   S.deadTotal += armyTotal();
   S.player.sword = 0; S.player.shield = 0; S.player.dragoon = 0; S.player.bomber = 0;
+  S.player.elite = { sword: 0, shield: 0, dragoon: 0, bomber: 0 };
 }
 
-function enforceCapacity() {
+/* 超编检查：immediate=true 时立即压损房间（分房/破墙合并等容量骤减的瞬间）；
+ * 否则仅警告（日结统一扣）。压损可能触发合并/坍塌——危房养不下大军。 */
+function enforceCapacity(immediate) {
   const r = room(S.player.x, S.player.y);
   const over = armyTotal() - roomCap(r);
-  if (over > 0)
-    log(`房间拥挤（超编 ${over} 人）：每日将持续损耗房间生命，请转移或遣散。`, 'bad');
+  if (over <= 0) return;
+  log(`房间拥挤（超编 ${over} 人）：每日将持续损耗房间生命，请转移或遣散。`, 'bad');
+  if (immediate && !r.collapsed) {
+    const dmg = Math.ceil(over / 3);
+    const sp = groupStandPoint(masterRoom(r));
+    pushFx(sp.x, sp.y, 'no-ap', `超编压损 -${dmg}`, 900);
+    damageRoom(r, dmg, '（大军涌入压损）');
+    log(`大军涌入狭小房间，房梁吱呀作响：房间生命 -${dmg}。`, 'bad');
+  }
 }
 
 /* ---------------- 战斗 ---------------- */
@@ -573,6 +702,8 @@ function playerPower(enemyType, cramped) {
     let cntK = enemyType ? counterMult(t, enemyType) : 1;
     if (cntK === 1.5 && isCmdr('yan') && S.skills.b >= 1) cntK = 1.75;
     sum += p[t] * base * cntK * terrainK;
+    if (p.elite && p.elite[t] > 0)   // 精锐老兵：每名额外 +40% 基础战力
+      sum += Math.min(p.elite[t], p[t]) * base * 0.4 * cntK * terrainK;
   }
   // 淬炼 Lv3：全军战力 +10%
   if (isCmdr('yan') && S.skills.a >= 3) sum *= 1.1;
@@ -598,7 +729,7 @@ function loseFraction(frac) {
   return lost;
 }
 
-function battle(enemySize, label, enemyType, ambush) {
+function battle(enemySize, label, enemyType, ambush, siegeK) {
   const p = S.player;
   const dominant = UNIT_TYPES.reduce((a, b) => (p[a] >= p[b] ? a : b));
   // 战斗地形化：狭窄房间限制双方实际参战的兵力比例，且远程兵种施展不开（×0.5）
@@ -615,7 +746,7 @@ function battle(enemySize, label, enemyType, ambush) {
     pp *= 1.25; S.duelUsed = true;
     log('【破军·决战】全军奋勇，本战战力 +25%！', 'good');
   }
-  let ep = enemySize * CONFIG.ENEMY_UNIT * (enemyType ? counterMult(enemyType, dominant) : 1);
+  let ep = enemySize * CONFIG.ENEMY_UNIT * (enemyType ? counterMult(enemyType, dominant) : 1) * (siegeK || 1);
   if (cramped && (enemyType === 'dragoon' || enemyType === 'bomber')) ep *= 0.5;
   let crampMsg = '';
   if (cramped) {
@@ -629,6 +760,7 @@ function battle(enemySize, label, enemyType, ambush) {
     const casK = (isCmdr('bai') && S.skills.b >= 1 && ambush) ? 0.75 : 1;
     const lost = loseFraction(ratio * 0.9 * casK);
     log(`胜利！歼灭 ${label}。阵亡 ${lost} 人。`, 'good');
+    if (typeof tutorialEvent === 'function') tutorialEvent('battle-win');
     // 血饷：任意层战斗胜利，按歼敌数 5% 补充兵力；下层额外 +1 怨气
     if (isCmdr('yan') && enemySize > 0) {
       const gain = Math.max(1, Math.floor(enemySize * 0.05));
@@ -636,7 +768,7 @@ function battle(enemySize, label, enemyType, ambush) {
       log(`【血饷】收编溃卒 ${gain} 人入伍。`, 'good');
       if (S.layer === 'lower' && S.lower) S.lower.rage = Math.min(100, (S.lower.rage || 0) + 1);
     }
-    if (S.layer === 'upper') { const g = resBonus(8); S.gold += g; log(`缴获军资：金币 +${g}（现 ${S.gold}）。`, 'good'); }
+    if (S.layer === 'upper') { const g = resBonus(8); S.gold += g; log(`缴获军资：失落币 +${g}（现 ${S.gold}）。`, 'good'); }
     // 战斗动画：两军对冲 → 碰撞闪光+震屏 → 伤亡数字
     if (S.layer === 'mid') {
       pushAnim({ kind: 'clash', wx: p.x + 0.5, wy: p.y + 0.5, dur: 700, el: enemySize, pl: lost });
@@ -689,16 +821,24 @@ function resolveRoomBattles() {
   const p = S.player;
   const r = room(p.x, p.y);
   if (r.base && S.garrison > 0) {
-    if (battle(S.garrison, '大本营驻军（长枪）', S.garrisonType || 'shield')) {
+    // 城墙庇护：远程压制不足（龙骑+投弹 <15）时守军战力 ×1.5——攻城先备远程或炸弹消耗
+    const ranged = S.player.dragoon + S.player.bomber;
+    const siegeK = ranged >= 15 ? 1 : 1.5;
+    if (siegeK > 1) log(`大本营城墙高耸：远程压制不足（龙骑+投弹 ${ranged}/15），守军据险而守，战力 ×1.5！`, 'bad');
+    else log(`远程火力压制城墙（龙骑+投弹 ${ranged}/15），守军失去城防庇护。`, 'good');
+    if (battle(S.garrison, '大本营驻军（长枪）', S.garrisonType || 'shield', false, siegeK)) {
       S.garrison = 0;
       victory('王国之子', '你攻破了敌方大本营，夺回印玺，旧部纷纷来投——王国属于你的血脉！');
       return;
     }
     return;
   }
-  for (const e of enemiesAt(p.x, p.y)) {
+  // 大房间是一个整体：敌军进入组内任何一格即接战
+  const grp = playerGroup();
+  const engaged = S.enemies.filter(e => grp.some(c => c.x === e.x && c.y === e.y));
+  for (const e of engaged) {
     if (S.over) return;
-    const label = e.guard ? `传送阵守卫（${TYPE_CN[e.type]}）` : `追兵 #${e.id}（${TYPE_CN[e.type]}）`;
+    const label = e.guard ? `守卫（${TYPE_CN[e.type]}）` : `追兵 #${e.id}（${TYPE_CN[e.type]}）`;
     if (battle(e.size, label, e.type)) S.enemies = S.enemies.filter(x => x !== e);
     else return;
   }
@@ -708,9 +848,22 @@ function resolveRoomBattles() {
 }
 
 /* ---------------- 玩家行动（共享 + 中层） ---------------- */
+/* 行动点不足：在部队所在地弹出警示动画（三层通用），让玩家当场感知 */
+function noApFx() {
+  let wx = null, wy = null;
+  if (S.layer === 'mid') {
+    const sp = groupStandPoint(masterRoom(room(S.player.x, S.player.y)));
+    wx = sp.x; wy = sp.y;
+  } else if (S.layer === 'lower' && S.lower && typeof lowerPlat === 'function') {
+    const cp = lowerPlat(S.lower.plat); wx = cp.x; wy = cp.y;
+  } else if (S.layer === 'upper' && S.upper && typeof skyIsl === 'function') {
+    const isl = skyIsl(S.upper.playerIsl); wx = isl.x; wy = isl.y;
+  }
+  if (wx !== null) pushFx(wx, wy, 'no-ap', '行动点不足！', 900);
+}
 function spend(n) {
   if (S.over) return false;
-  if (S.ap < n) { log('行动点不足。', 'bad'); return false; }
+  if (S.ap < n) { log('行动点不足。', 'bad'); noApFx(); return false; }
   S.ap -= n; return true;
 }
 
@@ -750,49 +903,81 @@ function assignSkill(key) {
 
 function doAction(act) {
   if (S.over) return;
+  if (typeof scenGateAction === 'function' && !scenGateAction(act)) return;   // 教学引导：只放行当前目标
   if (S.layer !== 'mid' && UI[S.layer] && UI[S.layer].action) { UI[S.layer].action(act); render(); return; }
   midAction(act);
   render();
 }
 
+/* 训练效果结算：档位衰减 × 淬炼 ×（安全房减半）×（软上限 10，超出部分效果减半） */
+function trainGain(r, cur, forgeK) {
+  let effK = [1, 0.8, 0.5, 0.2][roomTier(masterRoom(r).life)] * forgeK;
+  let note = '';
+  if (masterRoom(r).life > CONFIG.SAFE_LIFE) { effK *= 0.5; note = '，安全房安逸减半'; }
+  const over = Math.max(0, cur + effK - 10);   // 软上限 10：超出部分效果减半
+  if (over > 0) { effK -= over / 2; note += '，已臻化境效果减半'; }
+  return { effK, note };
+}
+
 function midAction(act) {
+  // 选点/选边模式进行中改选其他行动 = 放弃该模式（未生效不收费），继续执行新行动
+  if (S.pendingCell === 'buildwall' && act !== 'build-wall') {
+    S.pendingCell = null; S.splitFlow = null;
+    log('已放弃建造墙壁。');
+  }
+  if (S.pendingEdge === 'break' && act !== 'break-wall') {
+    S.pendingEdge = null;
+    log('已放弃破坏墙壁。');
+  }
+  if (S.pendingCell === 'bomb' && act !== 'use-bomb') {
+    S.pendingCell = null;
+    log('已放弃使用炸弹。');
+  }
+  if (S.pendingCell === 'strike' && act !== 'strike') {
+    S.pendingCell = null;
+    log('已放弃远程打击。');
+  }
+  S.enddayArm = false;   // 超编确认待命期间改做其他行动 = 放弃当日结束确认
   const p = S.player;
   const r = room(p.x, p.y);
   switch (act) {
     case 'train-atk': {
       if (!spend(1)) break;
-      // 训练效果随房间档位衰减：完好100% / 磨损80% / 破损50% / 危房20%
-      // 淬炼 Lv1/Lv2：训练效果 +25% / +50%
+      // 训练效果随房间档位衰减：完好100% / 磨损80% / 破损50% / 危房20%；淬炼 +25%/50%
       const forgeK = isCmdr('yan') ? 1 + 0.25 * Math.min(S.skills.a, 2) : 1;
-      const effK = [1, 0.8, 0.5, 0.2][roomTier(r.life)] * forgeK;
+      const { effK, note } = trainGain(r, p.atk, forgeK);
       p.atk += effK;
       damageRoom(r, CONFIG.TRAIN_LIFE, '（训练损耗）');
       pushFx(p.x + 0.5, p.y + 0.5, 'train-atk');
       log(`训练·攻击：全军攻击 +${(CONFIG.TRAIN_BONUS * effK).toFixed(2)}（当前 Lv.${p.atk.toFixed(1)}`
-        + `${forgeK > 1 ? '，【淬炼】' : ''}${effK < 1 ? `，「${TIER_NAME[roomTier(r.life)]}」房效果 ${Math.round(effK * 100)}%` : ''}），房间生命 -${CONFIG.TRAIN_LIFE}。`);
+        + `${forgeK > 1 ? '，【淬炼】' : ''}${note}），房间生命 -${CONFIG.TRAIN_LIFE}。`);
+      if (typeof tutorialEvent === 'function') { tutorialEvent('train'); tutorialEvent('train-atk'); }
       break;
     }
     case 'train-def': {
       if (!spend(1)) break;
       const forgeK = isCmdr('yan') ? 1 + 0.25 * Math.min(S.skills.a, 2) : 1;
-      const effK = [1, 0.8, 0.5, 0.2][roomTier(r.life)] * forgeK;
+      const { effK, note } = trainGain(r, p.def, forgeK);
       p.def += effK;
       damageRoom(r, CONFIG.TRAIN_LIFE, '（训练损耗）');
       pushFx(p.x + 0.5, p.y + 0.5, 'train-def');
       log(`训练·防御：全军防御 +${(CONFIG.TRAIN_BONUS * effK).toFixed(2)}（当前 Lv.${p.def.toFixed(1)}`
-        + `${forgeK > 1 ? '，【淬炼】' : ''}${effK < 1 ? `，「${TIER_NAME[roomTier(r.life)]}」房效果 ${Math.round(effK * 100)}%` : ''}），房间生命 -${CONFIG.TRAIN_LIFE}。`);
+        + `${forgeK > 1 ? '，【淬炼】' : ''}${note}），房间生命 -${CONFIG.TRAIN_LIFE}。`);
+      if (typeof tutorialEvent === 'function') { tutorialEvent('train'); tutorialEvent('train-def'); }
       break;
     }
     case 'rest': {
       if (!spend(1)) break;
-      const t0 = roomTier(r.life);
-      const before = r.life;
-      r.life = Math.min(CONFIG.LIFE_MAX, r.life + CONFIG.REST_LIFE);
-      const gained = r.life - before;
+      const mr = masterRoom(r);   // 合并组共享生命，休息修的是整组
+      const t0 = roomTier(mr.life);
+      const before = mr.life;
+      mr.life = Math.min(CONFIG.LIFE_MAX, mr.life + CONFIG.REST_LIFE);
+      const gained = mr.life - before;
       pushFx(p.x + 0.5, p.y + 0.5, 'heal', `+${gained}`);
-      log(`休息：房间生命 +${gained}（现 ${r.life}）。`);
-      if (roomTier(r.life) < t0) log(`房间修复至「${TIER_NAME[roomTier(r.life)]}」。`);
-      if (r.life > 100) {
+      log(`休息：房间生命 +${gained}（现 ${mr.life}）。`);
+      if (typeof tutorialEvent === 'function') tutorialEvent('rest');
+      if (roomTier(mr.life) < t0) log(`房间修复至「${TIER_NAME[roomTier(mr.life)]}」。`);
+      if (mr.life > CONFIG.SAFE_LIFE) {
         const squeeze = gained * 0.25;
         for (const [d, [dx, dy]] of Object.entries(DIRS)) {
           const nx = r.x + dx, ny = r.y + dy;
@@ -806,27 +991,37 @@ function midAction(act) {
     }
     case 'recruit-sword': case 'recruit-shield': {
       const cap = roomCap(r);
-      if (armyTotal() >= cap) { log('房间容量已满，无法招募。', 'bad'); break; }
+      if (armyTotal() >= cap) {
+        log('房间容量已满，无法招募。', 'bad');
+        if (typeof tutorialEvent === 'function') tutorialEvent('cap');
+        break;
+      }
       if (!spend(2)) break;
       const n = Math.min(CONFIG.RECRUIT_NUM, cap - armyTotal());
       if (act === 'recruit-sword') p.sword += n; else p.shield += n;
       damageRoom(r, n * CONFIG.RECRUIT_LIFE, '（招募损耗）');
       pushFx(p.x + 0.5, p.y + 0.5, 'recruit', `+${n}`);
       log(`招募 ${n} 名${act === 'recruit-sword' ? '剑客' : '盾兵'}，房间生命 -${(n * CONFIG.RECRUIT_LIFE).toFixed(1)}。`);
+      if (typeof tutorialEvent === 'function') { tutorialEvent('recruit'); tutorialEvent(act); }
       break;
     }
-    case 'dig':
-      if (!r.resource) { log('这里不是资源房，无宝可挖。', 'bad'); break; }
+    case 'dig': {
+      const fc = playerGroup().find(c => c.resource);   // 大房间内设施通用
+      if (!fc) { log('这里不是资源房，无宝可挖。', 'bad'); break; }
       if (!spend(2)) break;
-      r.resource = false;
-      pushFx(p.x + 0.5, p.y + 0.5, 'dig');
+      fc.resource = false;
+      pushFx(fc.x + 0.5, fc.y + 0.5, 'dig');
       gainTreasure(TREASURE_POOL);
       if (Math.random() < 0.3) { S.bombs++; log('额外发现一枚炸弹（库存 +1）。', 'good'); }
+      if (typeof tutorialEvent === 'function') tutorialEvent('dig');
       break;
+    }
     // ---- 商店房交易（即时，不耗 AP） ----
     case 'shop-open': {
-      if (!r.shop) { log('这里不是商店房。', 'bad'); break; }
-      openShop(r);
+      const fc = playerGroup().find(c => c.shop);
+      if (!fc) { log('这里不是商店房。', 'bad'); break; }
+      if (typeof tutorialEvent === 'function') tutorialEvent('shop');
+      openShop(fc);
       break;
     }
     case 'shop-bomb': {
@@ -846,21 +1041,23 @@ function midAction(act) {
       break;
     }
     case 'shop-skill': {
-      if (!r.shop || r.shopStock.skill <= 0) { log('本店兵法心得已售罄。', 'bad'); break; }
-      if (S.wood < 20) { log('木材不足（20 木）。', 'bad'); break; }
-      S.wood -= 20; r.shopStock.skill--; S.skillPts++;
+      if (!r.shop) { log('这里没有商店。', 'bad'); break; }
+      const price = 20 + 5 * (S.skillShopBought || 0);   // 兵法心得不限量，价格递增 20/25/30…
+      if (S.wood < price) { log(`木材不足（${price} 木）。`, 'bad'); break; }
+      S.wood -= price; S.skillShopBought = (S.skillShopBought || 0) + 1; S.skillPts++;
       pushFx(p.x + 0.5, p.y + 0.5, 'coin', '+1点');
-      log('商店购入：兵法心得，统帅技能点 +1（-20 木）。', 'good');
+      log(`商店购入：兵法心得，统帅技能点 +1（-${price} 木，下一份 ${price + 5} 木）。`, 'good');
       break;
     }
     case 'camp':
       if (r.camp) { log('此处已扎营。', 'bad'); break; }
-      if (!spend(2)) break;
+      if (!spend(1)) break;
       r.camp = true;
       pushFx(p.x + 0.5, p.y + 0.5, 'energy');
       log('结营扎寨：敌军进入本房间前需先花一天破营。');
       break;
     case 'disband': {
+      if (armyTotal() <= roomCap(masterRoom(r))) { log('未超编，无需遣散——遣散换点是超编时的急救阀（把住不下的兵换成行动点）。', 'bad'); break; }
       if (S.disbandUsed >= CONFIG.DISBAND_MAX) { log('今日遣散换点已达上限（+3）。', 'bad'); break; }
       if (armyTotal() < CONFIG.DISBAND_NUM) { log(`兵力不足 ${CONFIG.DISBAND_NUM}，无法遣散。`, 'bad'); break; }
       let n = CONFIG.DISBAND_NUM;
@@ -873,9 +1070,17 @@ function midAction(act) {
       log(`遣散 ${CONFIG.DISBAND_NUM} 名士兵，行动点 +1（今日已用 ${S.disbandUsed}/${CONFIG.DISBAND_MAX}）。`);
       break;
     }
-    case 'build-wall': case 'break-wall': {
-      const mode = act === 'build-wall' ? 'wall' : 'break';
-      S.pendingEdge = S.pendingEdge === mode ? null : mode;
+    case 'build-wall': {
+      if (S.ap < 1) { log('行动点不足（建造需 1 点）。', 'bad'); noApFx(); break; }
+      if (S.wood < buildCost()) { log('木材不足。', 'bad'); break; }
+      S.pendingCell = S.pendingCell === 'buildwall' ? null : 'buildwall';
+      S.pendingEdge = null; S.splitFlow = null;
+      break;
+    }
+    case 'break-wall': {
+      if (S.pendingEdge !== 'break' && S.ap < 1) { log('行动点不足（破墙需 1 点）。', 'bad'); noApFx(); break; }
+      S.pendingEdge = S.pendingEdge === 'break' ? null : 'break';
+      S.pendingCell = null; S.splitFlow = null;
       break;
     }
     case 'build-part-h': case 'build-part-v': {
@@ -890,11 +1095,13 @@ function midAction(act) {
     }
     case 'use-bomb': {
       if (S.bombs <= 0) { log('没有炸弹了。', 'bad'); break; }
+      if (S.pendingCell !== 'bomb' && S.ap < 1) { log('行动点不足（引爆炸弹需 1 点）。', 'bad'); noApFx(); break; }
       S.pendingCell = S.pendingCell === 'bomb' ? null : 'bomb';
       break;
     }
     case 'strike': {
       if (p.dragoon <= 0 && p.bomber <= 0) { log('没有远程兵种（龙骑士/投弹手）。', 'bad'); break; }
+      if (S.pendingCell !== 'strike' && S.ap < 1 && S.freeStrike <= 0) { log('行动点不足（远程打击需 1 点）。', 'bad'); noApFx(); break; }
       S.pendingCell = S.pendingCell === 'strike' ? null : 'strike';
       break;
     }
@@ -905,21 +1112,16 @@ function midAction(act) {
       break;
     // ---- 层间交接 ----
     case 'use-crack': {
-      if (!DEBUG_LAYERS && !r.crack) break;
+      const fc = playerGroup().find(c => c.crack > 0);
+      if (!DEBUG_LAYERS && !fc) break;
       if (S.freeWarp > 0) { S.freeWarp--; log('【通衢】免费穿梭。', 'good'); }
       else if (!spend(1)) break;
-      gotoUpper('crack', r.crack || 3);
-      break;
-    }
-    case 'use-portal': {
-      if (!DEBUG_LAYERS && !r.portal) break;
-      if (S.freeWarp > 0) { S.freeWarp--; log('【通衢】免费穿梭。', 'good'); }
-      else if (!spend(1)) break;
-      gotoUpper('portal', 1);
+      gotoUpper('crack', (fc ? fc.crack : 0) || 3);
       break;
     }
     case 'use-tunnel': {
-      if (!DEBUG_LAYERS && !r.tunnel) break;
+      const fc = playerGroup().find(c => c.tunnel);
+      if (!DEBUG_LAYERS && !fc) break;
       if (S.freeWarp > 0) { S.freeWarp--; log('【通衢】免费穿梭。', 'good'); }
       else if (!spend(1)) break;
       enterAbyss();
@@ -928,32 +1130,344 @@ function midAction(act) {
   }
 }
 
-function applyEdgeAction(tx, ty) {
+/* ---------------- 建造墙壁·地图直选（封门 + 大房间分房） ---------------- */
+/* 大房间内所有能干净二分的内部接缝：临时封闭后恰好分成两个连通块（全覆盖）才可选 */
+function splitSeams(m) {
+  const cells = groupCells(m);
+  const inGroup = (c) => !c.collapsed && masterRoom(c) === m;
+  const comp = (start) => {
+    const seen = new Set([idx(start.x, start.y)]), q = [start], out = [];
+    while (q.length) {
+      const c = q.pop(); out.push(c);
+      for (const [d, [dx, dy]] of Object.entries(DIRS)) {
+        const nx = c.x + dx, ny = c.y + dy;
+        if (!inMap(nx, ny) || seen.has(idx(nx, ny)) || !c.edges[d]) continue;
+        const nc = room(nx, ny);
+        if (!inGroup(nc)) continue;
+        seen.add(idx(nx, ny)); q.push(nc);
+      }
+    }
+    return out;
+  };
+  const out = [];
+  for (const c of cells) {
+    for (const d of ['e', 's']) {   // 每对相邻格只查一次
+      const [dx, dy] = DIRS[d];
+      const nx = c.x + dx, ny = c.y + dy;
+      if (!inMap(nx, ny) || !c.edges[d]) continue;
+      const nc = room(nx, ny);
+      if (!inGroup(nc)) continue;
+      setEdge(c.x, c.y, nx, ny, false);
+      const sideA = comp(c), sideB = comp(nc);
+      const rest = cells.filter(x => !sideA.includes(x) && !sideB.includes(x));
+      setEdge(c.x, c.y, nx, ny, true);
+      if (!rest.length) out.push({ a: c, b: nc, d, sideA, sideB });
+    }
+  }
+  return out;
+}
+
+/* 分房执行：收费 → 落墙 → 拆分 → 军团走入所选一侧 → 走到后墙才升起 */
+function execSplit(sideCell) {
+  const F = S.splitFlow;
   const p = S.player;
+  const m = masterRoom(room(p.x, p.y));
+  const { a, b } = F.edge;
+  if (!spend(1)) { S.pendingCell = null; S.splitFlow = null; render(); return; }
+  S.wood -= buildCost();
+  const sp0 = groupStandPoint(m);
+  setEdge(a.x, a.y, b.x, b.y, false);
+  S.brokenEdges.delete(edgeKey(a.x, a.y, b.x, b.y));   // 重建被破过的边：清除废墟标记，否则画了废墟不画墙
+  if (!splitRoom(m, sideCell)) setEdge(a.x, a.y, b.x, b.y, true);   // 劈不开就还原：组内不留幻影墙
+  const nm = masterRoom(sideCell);
+  p.x = sideCell.x; p.y = sideCell.y;
+  S.selected = sideCell;
+  const sp1 = groupStandPoint(nm);
+  // 先走后墙：军团走到位的动画结束后，墙壁才升起（期间静态墙由 holdEdge 抑制；
+  // 抑制随动画存亡——动画被新动画顶掉时抑制自动解除，不会永久不画）
+  if (typeof requestAnimationFrame === 'function') {
+    pushAnim({ kind: 'walk-player', fx: sp0.x, fy: sp0.y, x: sp1.x, y: sp1.y, dur: 400 });
+    pushAnim({ kind: 'wall-build', wx: (a.x + b.x + 1) / 2, wy: (a.y + b.y + 1) / 2,
+               x1: a.x, y1: a.y, x2: b.x, y2: b.y, dur: 620, delay: 400,
+               holdEdge: edgeKey(a.x, a.y, b.x, b.y) });
+  }
+  startAnims();
+  log(`建造墙壁：房间沿 (${a.x},${a.y})-(${b.x},${b.y}) 一分为二，你率军团驻入 (${sideCell.x},${sideCell.y}) 侧。`);
+  if (typeof tutorialEvent === 'function') { tutorialEvent('build'); tutorialEvent('build-split'); }
+  // 分房伤筋动骨：两侧结构各受创（生命 -10）——大房间不是免费的两个房，
+  // 可能触发连锁的合并/坍塌（危房硬劈会直接塌，砸到算自己的）
+  const side1 = masterRoom(room(a.x, a.y)), side2 = masterRoom(room(b.x, b.y));
+  damageRoom(side1, 10, '（分房伤筋）');
+  if (side2 !== side1) damageRoom(side2, 10, '（分房伤筋）');
+  // 危房经不住动工：分房后 ≤20 命的侧直接坍塌（与破墙同一规则，关掉卡血窗口）
+  for (const q of [side1, side2])
+    if (!q.collapsed && !q.base && q.life > 0 && q.life <= 20) collapseRoom(q, '（危房经不住分房）');
+  enforceCapacity(true);   // 分房容量骤减：超编立刻压损
+  S.pendingCell = null; S.splitFlow = null;
+  resolveRoomBattles();
+  render();
+}
+
+/* 地图直选总入口：封门（点周界门洞接缝）/ 分房（点房内可二分接缝：
+ * 军团站在缝上 → 选边进驻；不在缝上 → 直接落墙并移入新房间中心） */
+function onBuildwallClick(mx, my, cell) {
+  const p = S.player;
+  const m = masterRoom(room(p.x, p.y));
+  const grp = playerGroup();
+  const F = S.splitFlow;
+  if (F && F.stage === 'side') {
+    // 按屏幕距离选最近的一侧（「进驻」徽标点击宽容——点在徽标任意处都算选中该侧）
+    let best = null, bd = T * 0.5;
+    for (const c of F.sideA.concat(F.sideB)) {
+      const P = proj(c.x + 0.5, c.y + 0.5);
+      const d = Math.hypot(mx - P[0], my - P[1]);
+      if (d < bd) { bd = d; best = c; }
+    }
+    if (!best) { log('请点击其中一侧进驻（或点其他行动按钮放弃建墙）。', 'bad'); render(); return; }
+    execSplit(best);
+    return;
+  }
+  // —— 入口 ——
+  if (!cell) { S.pendingCell = null; render(); return; }
+  // 收集可点接缝：周界门洞（封门）+ 房内可二分接缝（分房），按距离取最近者
+  let best = null, bd = T * 0.28;
+  for (const e of openPerimeterEdges(m)) {
+    const [P1, P2] = edgeSeg(e.c, e.d);
+    const d = segDistPt(mx, my, P1, P2);
+    if (d < bd) { bd = d; best = { kind: 'seal', e }; }
+  }
+  if (m.area > 1) {
+    for (const sm of splitSeams(m)) {
+      const [P1, P2] = edgeSeg(sm.a, sm.d);
+      const d = segDistPt(mx, my, P1, P2);
+      if (d < bd) { bd = d; best = { kind: 'split', sm }; }
+    }
+  }
+  if (best && typeof scenGateSeam === 'function' && !scenGateSeam(best.kind)) return;   // 教学引导：只放行目标缝型
+  if (best && best.kind === 'seal') {
+    const e = best.e;
+    if (!spend(1)) { render(); return; }
+    S.wood -= buildCost();
+    S.brokenEdges.delete(edgeKey(e.c.x, e.c.y, e.nx, e.ny));
+    setEdge(e.c.x, e.c.y, e.nx, e.ny, false);
+    pushWallAnim(e.c.x, e.c.y, e.nx, e.ny, 'wall-build');
+    const DIR_CN = { n: '北', s: '南', w: '西', e: '东' };
+    log(`建造墙壁：封住了 (${e.c.x},${e.c.y}) ${DIR_CN[e.d]}侧的门洞。`);
+    if (typeof tutorialEvent === 'function') { tutorialEvent('build'); tutorialEvent('build-seal'); }
+    S.pendingCell = null;
+    render(); return;
+  }
+  if (best && best.kind === 'split') {
+    const sm = best.sm;
+    S.splitFlow = { stage: 'side', edge: { a: sm.a, b: sm.b }, sideA: sm.sideA, sideB: sm.sideB };
+    // 军团是否正站在这条接缝上（立足点落在墙线上）
+    const sp = groupStandPoint(m);
+    const onSeam = sm.d === 'e'
+      ? Math.abs(sp.x - (Math.min(sm.a.x, sm.b.x) + 1)) < 0.06
+      : Math.abs(sp.y - (Math.min(sm.a.y, sm.b.y) + 1)) < 0.06;
+    if (onSeam) {
+      log('军团正站在这条接缝上——点击你要进入的一侧（先走过去，走到后墙才升起）。', 'day');
+      render(); return;
+    }
+    execSplit(room(p.x, p.y));   // 不在缝上：直接落墙，军团位移到（玩家所在侧的）新房间中心
+    return;
+  }
+  if (grp.some(c => c.x === cell.x && c.y === cell.y)) {
+    log(m.area > 1 ? '分房：点击房内红色虚线接缝（能干净二分的缝才可点）。' : '单格房间无法从中间造墙（可用隔断帘幕）。', 'bad');
+  } else {
+    log('封门：点周界金色虚线门洞；分房：点房内红色虚线接缝。', 'bad');
+  }
+  render();
+}
+
+/* 合并组周界上所有敞开的门洞（可封接缝）：{ c: 组内格, d: 方向, nx, ny: 门外格 } */
+function openPerimeterEdges(m) {
+  const out = [];
+  for (const c of groupCells(m)) {
+    for (const [d, [dx, dy]] of Object.entries(DIRS)) {
+      const nx = c.x + dx, ny = c.y + dy;
+      if (!inMap(nx, ny) || !c.edges[d]) continue;
+      const nc = room(nx, ny);
+      if (nc.collapsed || masterRoom(nc) === m) continue;
+      out.push({ c, d, nx, ny });
+    }
+  }
+  return out;
+}
+/* 接缝的屏幕线段（两端点） */
+function edgeSeg(c, d) {
+  if (d === 'n') return [proj(c.x, c.y), proj(c.x + 1, c.y)];
+  if (d === 's') return [proj(c.x, c.y + 1), proj(c.x + 1, c.y + 1)];
+  if (d === 'w') return [proj(c.x, c.y), proj(c.x, c.y + 1)];
+  return [proj(c.x + 1, c.y), proj(c.x + 1, c.y + 1)];
+}
+function segDistPt(px, py, A, B) {
+  const dx = B[0] - A[0], dy = B[1] - A[1];
+  const l2 = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((px - A[0]) * dx + (py - A[1]) * dy) / l2));
+  return Math.hypot(px - (A[0] + t * dx), py - (A[1] + t * dy));
+}
+
+/* 分房流程的地图覆盖层（徽标/条带/落墙点/两侧着色），迷雾之后 crisp 绘制 */
+function drawSplitFlow() {
+  if (S.pendingCell !== 'buildwall') return;
+  const p = S.player;
+  const m = masterRoom(room(p.x, p.y));
+  const F = S.splitFlow;
+  const tint = (cells, fill) => {
+    for (const c of cells) {
+      const A = proj(c.x, c.y), B = proj(c.x + 1, c.y), C = proj(c.x + 1, c.y + 1), D = proj(c.x, c.y + 1);
+      poly([A, B, C, D], fill);
+    }
+  };
+  // 显示大房间内含小房间的边框（棕色虚线格界）：墙永远落在这些线上，让玩家看清落墙位置
+  if (m.area > 1) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(120,85,45,.55)'; ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 4]);
+    for (const c of playerGroup()) {
+      for (const d of ['e', 's']) {   // 每对相邻格只画一次
+        const [dx, dy] = DIRS[d];
+        const nx = c.x + dx, ny = c.y + dy;
+        if (!inMap(nx, ny)) continue;
+        const nc = room(nx, ny);
+        if (nc.collapsed || masterRoom(nc) !== m) continue;
+        const P1 = d === 'e' ? proj(c.x + 1, c.y) : proj(c.x, c.y + 1);
+        const P2 = d === 'e' ? proj(c.x + 1, c.y + 1) : proj(c.x + 1, c.y + 1);
+        ctx.beginPath(); ctx.moveTo(P1[0], P1[1]); ctx.lineTo(P2[0], P2[1]); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+  if (!F) {
+    // 高亮的是接缝而不是地块：
+    // 周界敞开门洞 = 金色虚线 + 「封」（点击直接建造）；房内可二分接缝 = 红色虚线 + 「墙」（点击分房）
+    for (const e of openPerimeterEdges(m)) {
+      const [P1, P2] = edgeSeg(e.c, e.d);
+      ctx.strokeStyle = 'rgba(217,164,65,.9)'; ctx.lineWidth = 4;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath(); ctx.moveTo(P1[0], P1[1]); ctx.lineTo(P2[0], P2[1]); ctx.stroke();
+      ctx.setLineDash([]);
+      const mx = (P1[0] + P2[0]) / 2, my = (P1[1] + P2[1]) / 2;
+      ctx.fillStyle = 'rgba(250,246,235,.95)';
+      ctx.strokeStyle = '#b8862a'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(mx, my - 3, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#8a6420'; ctx.font = 'bold 9px sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('封', mx, my - 3);
+      ctx.textBaseline = 'alphabetic';
+    }
+    if (m.area > 1) {
+      for (const sm of splitSeams(m)) {
+        const [P1, P2] = edgeSeg(sm.a, sm.d);
+        ctx.strokeStyle = 'rgba(192,57,43,.9)'; ctx.lineWidth = 4;
+        ctx.setLineDash([8, 5]);
+        ctx.beginPath(); ctx.moveTo(P1[0], P1[1]); ctx.lineTo(P2[0], P2[1]); ctx.stroke();
+        ctx.setLineDash([]);
+        const mx = (P1[0] + P2[0]) / 2, my = (P1[1] + P2[1]) / 2;
+        ctx.fillStyle = 'rgba(250,246,235,.95)';
+        ctx.strokeStyle = '#c0392b'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(mx, my - 3, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#c0392b'; ctx.font = 'bold 9px sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('墙', mx, my - 3);
+        ctx.textBaseline = 'alphabetic';
+      }
+    }
+    return;
+  }
+  if (F.stage === 'side') {
+    // 先选落脚点：两侧着色 + 「进驻」徽标（点击侧军团先走过去，走到后墙才升起）
+    const pulse = 0.7 + 0.3 * Math.sin(nowMs() / 300);
+    const sideUI = (cells, fill, stroke) => {
+      tint(cells, fill);
+      const cx = cells.reduce((s, c) => s + c.x + 0.5, 0) / cells.length;
+      const cy = cells.reduce((s, c) => s + c.y + 0.5, 0) / cells.length;
+      const P = proj(cx, cy);
+      ctx.fillStyle = `rgba(250,246,235,${0.85 * pulse + 0.15})`;
+      ctx.strokeStyle = stroke; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.ellipse(P[0], P[1], T * 0.3, T * 0.17, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = stroke; ctx.font = `bold ${Math.round(T * 0.13)}px sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('进驻', P[0], P[1]);
+      ctx.textBaseline = 'alphabetic';
+    };
+    sideUI(F.sideA, 'rgba(90,170,90,.25)', '#3f8a3f');
+    sideUI(F.sideB, 'rgba(90,140,200,.25)', '#3a6aa8');
+    // 落墙位置：红色粗线（墙将在军团走过去之后从这里升起）
+    const { a, b } = F.edge;
+    let P1, P2;
+    if (a.x !== b.x) { P1 = proj(a.x + 1, a.y); P2 = proj(a.x + 1, a.y + 1); }
+    else { P1 = proj(a.x, a.y + 1); P2 = proj(a.x + 1, a.y + 1); }
+    ctx.strokeStyle = '#c0392b'; ctx.lineWidth = 5;
+    ctx.setLineDash([10, 6]);
+    ctx.beginPath(); ctx.moveTo(P1[0], P1[1]); ctx.lineTo(P2[0], P2[1]); ctx.stroke();
+    ctx.setLineDash([]);
+    const M = [(P1[0] + P2[0]) / 2, (P1[1] + P2[1]) / 2];
+    ctx.fillStyle = '#c0392b'; ctx.font = `bold ${Math.round(T * 0.12)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('墙', M[0], M[1] - 8);
+  }
+}
+
+function applyEdgeAction(tx, ty) {  const p = S.player;
   const mode = S.pendingEdge;
-  const r = room(p.x, p.y);
-  const open = edgeOpen(p.x, p.y, tx, ty);
+  // 大房间内可从任意组格的边缘破墙/造墙
+  const grp = playerGroup();
+  const r = grp.find(c => Math.abs(tx - c.x) + Math.abs(ty - c.y) === 1) || room(p.x, p.y);
+  const open = edgeOpen(r.x, r.y, tx, ty);
   if (mode === 'wall') {
     if (!open) { log('该方向已是墙壁。', 'bad'); return; }
     if (S.wood < buildCost()) { log('木材不足。', 'bad'); return; }
     if (!spend(1)) return;
     S.wood -= buildCost();
-    S.brokenEdges.delete(edgeKey(p.x, p.y, tx, ty));
-    setEdge(p.x, p.y, tx, ty, false);
-    pushWallAnim(p.x, p.y, tx, ty, 'wall-build');
-    log(`建造·墙：封住了通往 (${tx},${ty}) 的门。`);
+    S.brokenEdges.delete(edgeKey(r.x, r.y, tx, ty));
+    setEdge(r.x, r.y, tx, ty, false);
+    // 合并组内部造墙 = 分房（大房间沿格界劈开）；组间造墙 = 封门
+    const A = masterRoom(r), B = masterRoom(room(tx, ty));
+    if (A === B && A.area > 1) {
+      splitRoom(A, room(tx, ty));
+      enforceCapacity();   // 分房后容量可能下降
+    } else {
+      log(`建造·墙：封住了通往 (${tx},${ty}) 的门。`);
+    }
+    pushWallAnim(r.x, r.y, tx, ty, 'wall-build');
   } else if (mode === 'break') {
     if (open) { log('该方向是敞开的门，无需破坏。', 'bad'); return; }
     if (!spend(1)) return;   // 破墙 1 行动点
-    setEdge(p.x, p.y, tx, ty, true);
-    S.brokenEdges.add(edgeKey(p.x, p.y, tx, ty));
+    setEdge(r.x, r.y, tx, ty, true);
+    S.brokenEdges.add(edgeKey(r.x, r.y, tx, ty));
+    S.playerBrokeWall = true;   // 玩家破墙记录（「当前目标」破墙启蒙步用）
     const wg = resBonus(CONFIG.BREAK_WOOD);   // 玄璜·积贮：破墙木材 +20%
     S.wood += wg;
-    damageRoom(r, CONFIG.BREAK_LIFE, '（破墙损毁）');
-    damageRoom(room(tx, ty), CONFIG.BREAK_LIFE / 2, '（破墙波及）');
-    pushWallAnim(p.x, p.y, tx, ty, 'wall-break');
-    log(`破墙而出！木材 +${wg}，本房间生命 -${CONFIG.BREAK_LIFE}。`);
-    enforceCapacity();
+    pushWallAnim(r.x, r.y, tx, ty, 'wall-break');
+    // 主动合并：两房融合为大房间（吸收方=玩家所在房的主房），合并组共担破墙损伤
+    // 危房经不住拆墙：双方生命都须 >20 才能合并——卡血到个位数再合并洗白的窗口不存在
+    const A = masterRoom(r), B = masterRoom(room(tx, ty)), tgt = room(tx, ty);
+    if (A !== B && !tgt.collapsed && !tgt.base && !A.collapsed && A.life > 20 && B.life > 20) {
+      const sp0 = groupStandPoint(A);
+      absorbRoom(A, B);
+      damageRoom(A, CONFIG.BREAK_LIFE, '（破墙损毁）');
+      // 合并后仍是危房（≤20）也保不住：拆墙震塌
+      if (!A.collapsed && A.life > 0 && A.life <= 20) collapseRoom(A, '（危房经不住拆墙）');
+      // 合并瞬间：军团自动走到大房间中央（立足点）
+      const sp1 = groupStandPoint(A);
+      if (Math.abs(sp1.x - sp0.x) + Math.abs(sp1.y - sp0.y) > 0.01) {
+        pushAnim({ kind: 'walk-player', fx: sp0.x, fy: sp0.y, x: sp1.x, y: sp1.y, dur: 400 });
+        startAnims();
+      }
+      log(`破墙而出！木材 +${wg}，合并后房间生命 -${CONFIG.BREAK_LIFE}。`);
+    } else {
+      damageRoom(r, CONFIG.BREAK_LIFE, '（破墙损毁）');
+      damageRoom(tgt, CONFIG.BREAK_LIFE / 2, '（破墙波及）');
+      // 危房（≤20 命）经不住拆墙：未塌到 0 的也直接坍塌
+      for (const q of [masterRoom(r), masterRoom(tgt)])
+        if (!q.collapsed && !q.base && q.life > 0 && q.life <= 20) collapseRoom(q, '（危房经不住拆墙）');
+      log(`破墙而出！木材 +${wg}，本房间生命 -${CONFIG.BREAK_LIFE}。`);
+    }
+    enforceCapacity(true);   // 破墙合并后容量口径重算：超编立刻压损
+    resolveRoomBattles();   // 破墙而入：并入的房间若有敌军立即接战
+    if (typeof tutorialEvent === 'function') tutorialEvent('break');
   }
   S.pendingEdge = null;
   render();
@@ -961,30 +1475,150 @@ function applyEdgeAction(tx, ty) {
 
 function moveTo(x, y) {
   const p = S.player;
-  if (Math.abs(x - p.x) + Math.abs(y - p.y) !== 1) return;
+  const grp = playerGroup();
+  // 大房间是一个整体：组内没有"走动"，点同组格子无效果
+  if (grp.some(c => c.x === x && c.y === y)) { log('你们已在这个大房间里。'); return; }
+  // 可从大房间任意一格的外缘走出去（1 行动点）
+  // 目标格可能同时贴着组内多格——合并房是一个整体，只要任一格的门开着就能走
+  const cands = grp.filter(c => Math.abs(x - c.x) + Math.abs(y - c.y) === 1);
+  if (!cands.length) return;
   if (room(x, y).collapsed) { log('该房间已坍塌，无法进入。', 'bad'); return; }
-  if (!edgeOpen(p.x, p.y, x, y)) { log('此方向是墙壁，无法通行。', 'bad'); return; }
-  if (S.freeMoves > 0) { S.freeMoves--; log('【疾风】免费移动。'); }
+  const fromCell = cands.find(c => edgeOpen(c.x, c.y, x, y));
+  if (!fromCell) { log('此方向是墙壁，无法通行。', 'bad'); return; }
+  // 容量闸门：房间太小挤不下全军
+  const destM = masterRoom(room(x, y));
+  if (armyTotal() > roomCap(destM)) {
+    const dsp = groupStandPoint(destM);
+    pushFx(dsp.x, dsp.y, 'no-ap', '容量不足！', 900);
+    log(`房间太小：容量 ${roomCap(destM)} < 兵力 ${armyTotal()}，全军挤不进去——请遣散减员，或破墙合并出大房间。`, 'bad');
+    if (typeof tutorialEvent === 'function') tutorialEvent('cap');
+    render(); return;
+  }
+  if (S.freeMoves > 0) { S.freeMoves--; log('免费移动（不耗行动点）。'); }
   else if (!spend(1)) return;
-  pushAnim({ kind: 'walk-player', fx: p.x, fy: p.y, x, y, dur: 350 });
+  // 行走动画：从当前组立足点走到目标组的立足点
+  const sp0 = groupStandPoint(masterRoom(fromCell));
+  const sp1 = groupStandPoint(masterRoom(room(x, y)));
+  pushAnim({ kind: 'walk-player', fx: sp0.x, fy: sp0.y, x: sp1.x, y: sp1.y, dur: 350 });
   startAnims();
+  // 记录“来时房间”：从非安全房进入安全房时（安全房长驻税的撤回目标）
+  if (masterRoom(room(x, y)).life > CONFIG.SAFE_LIFE && masterRoom(room(p.x, p.y)).life <= CONFIG.SAFE_LIFE)
+    S.safeFrom = { x: p.x, y: p.y };
   p.x = x; p.y = y;
   S.selected = room(x, y);
-  if (room(x, y).ruined) {
-    log(`穿过了废墟 (${x},${y})——此地已无墙壁，敌军亦可通行。`, 'bad');
-    if (!room(x, y).scavenged) {
-      room(x, y).scavenged = true;
-      const wg = resBonus(5);
-      S.wood += wg;
-      log(`从废墟中回收了可用木料：木材 +${wg}。`, 'good');
-    }
-  }
+  // 途中事件：首次踏入的房间（设施房除外）小概率遭遇
+  if (!room(x, y).visited) { room(x, y).visited = true; travelEvent(room(x, y)); }
   // 我军穿过隔断帘幕：绿光闪烁
   if (room(x, y).partition) pushFx(x + 0.5, y + 0.5, 'part-green', '', 450);
   enforceCapacity();
   log(`离开 → 房间 (${x},${y})。`);
   resolveRoomBattles();
+  if (typeof tutorialEvent === 'function') tutorialEvent('move');
   render();
+}
+
+/* 途中事件弹卡：金边卡片 + 图标 + 结果，点「继续」关闭（伏击在关卡后才开战）。
+ * 无 DOM 环境（测试桩）降级为直接执行 onClose。 */
+function showTravelEvent(icon, title, body, onClose, buttons) {
+  // buttons: [{t, cls?, cb}] 多按钮模式（抉择卡）；无 DOM 环境（测试桩）默认执行第一个按钮
+  if (typeof document === 'undefined' || !document.body || !document.createElement) {
+    if (buttons && buttons.length) buttons[0].cb();
+    else if (onClose) onClose();
+    return;
+  }
+  mapTip(null);   // 弹卡前清掉悬停提示，避免两层叠加
+  const old = document.getElementById('travel-event');
+  if (old && old.remove) old.remove();
+  const mask = document.createElement('div');
+  mask.id = 'travel-event';
+  const btns = buttons && buttons.length
+    ? buttons.map((b, i) => `<button data-i="${i}"${b.cls ? ` class="${b.cls}"` : ''}>${b.t}</button>`).join('')
+    : '<button data-i="-1">继续 ▸</button>';
+  mask.innerHTML = `<div id="tev-box"><canvas width="90" height="64"></canvas><h3>${title}</h3><p>${body}</p><div id="tev-btns">${btns}</div></div>`;
+  document.body.appendChild(mask);
+  // 测试桩探针：桩 DOM 没有真按钮可点，通过 window.__tev 直接取回调
+  if (typeof window !== 'undefined') window.__tev = { buttons: buttons || null, onClose: onClose || null };
+  if (buttons && buttons.length)
+    mask.querySelectorAll('#tev-btns button').forEach(b => {
+      b.onclick = () => {
+        mask.remove();
+        if (typeof window !== 'undefined') window.__tev = null;
+        buttons[+b.dataset.i].cb();
+      };
+    });
+  const cv = mask.querySelector('canvas');
+  const c = cv && cv.getContext ? cv.getContext('2d') : null;
+  if (c) {
+    if (icon === 'strag' || icon === 'ambush') {
+      const saveCtx = ctx;
+      try {
+        ctx = c;
+        drawSoldier(32, 52, 1.5, icon === 'ambush' ? 'enemy' : 'sword');
+        drawSoldier(58, 52, 1.5, icon === 'ambush' ? 'enemy' : 'shield');
+      } finally { ctx = saveCtx; }
+    } else drawShopItemIcon(cv, icon === 'cache' ? 'treasure' : 'torch');
+  }
+  if (!buttons || !buttons.length)   // 多按钮模式已在上面逐个绑定，别覆盖第一个按钮！
+    mask.querySelector('button').onclick = () => {
+      mask.remove();
+      if (typeof window !== 'undefined') window.__tev = null;
+      if (onClose) onClose();
+    };
+}
+
+/* ---------------- 途中事件 ----------------
+ * 首次踏入的房间小概率触发遭遇（设施房除外），每类至多 2 次、每局至多 5 次——
+ * 让"跑图的日子"也有决策与惊喜，而不是移动→结束当天的空转 */
+function travelEvent(r) {
+  if (S.over || (S.eventCount || 0) >= 5) return;
+  if (typeof scenActive !== 'undefined' && scenActive && !scenActive.finished) return;   // 教学课期间不插队
+  if (r.base || r.shop || r.crack || r.portal || r.tunnel || r.collapsed) return;
+  const pool = [];
+  if ((S.evStrag || 0) < 2) pool.push('strag');
+  if ((S.evAmbush || 0) < 2) pool.push('ambush');
+  if ((S.evCache || 0) < 2) pool.push('cache');
+  if ((S.evGuide || 0) < 2) pool.push('guide');
+  if (!pool.length || Math.random() >= 0.14) return;
+  const kind = pool[Math.floor(Math.random() * pool.length)];
+  S.eventCount = (S.eventCount || 0) + 1;
+  if (kind === 'strag') {
+    S.evStrag = (S.evStrag || 0) + 1;
+    const sw = 2 + Math.floor(Math.random() * 3), sh = 1 + Math.floor(Math.random() * 2);
+    S.player.sword += sw; S.player.shield += sh;
+    log(`途中遭遇：一伙溃散的残兵认出你的印玺，投奔麾下——剑客 +${sw}、盾兵 +${sh}。`, 'good');
+    pushFx(r.x + 0.5, r.y + 0.5, 'energy', `+${sw + sh}`, 900);
+    showTravelEvent('strag', '溃兵收编', `一伙溃散的残兵认出你的印玺，跪地请降。<br><b>剑客 +${sw}、盾兵 +${sh}</b>`);
+  } else if (kind === 'ambush') {
+    S.evAmbush = (S.evAmbush || 0) + 1;
+    const size = 8 + Math.floor(Math.random() * 7);
+    const type = UNIT_TYPES[Math.floor(Math.random() * UNIT_TYPES.length)];
+    log('途中遭遇：伏兵四起！', 'bad');
+    showTravelEvent('ambush', '伏兵四起！', `一支 <b>${size} 人</b>的伏兵从暗处杀出——无处可避，迎战！<br>（${TYPE_CN[type]}兵种，注意克制环）`,
+      () => { battle(size, '伏兵', type, true); render(); });
+  } else if (kind === 'cache') {
+    S.evCache = (S.evCache || 0) + 1;
+    let body;
+    if (Math.random() < 0.5) {
+      const w = 10 + Math.floor(Math.random() * 5);
+      S.wood += w;
+      body = `发现一处隐秘物资堆——<b>木材 +${w}</b>`;
+      log(`途中遭遇：发现一处隐秘物资堆——木材 +${w}。`, 'good');
+    } else {
+      S.bombs++;
+      body = '捡到一枚前人遗落的<b>炸弹</b>！';
+      log('途中遭遇：捡到一枚前人遗落的炸弹！', 'good');
+    }
+    pushFx(r.x + 0.5, r.y + 0.5, 'coin', '', 700);
+    showTravelEvent('cache', '隐秘物资', body);
+  } else {
+    S.evGuide = (S.evGuide || 0) + 1;
+    const d = bfsDist(r.x, r.y);
+    let n = 0;
+    for (const q of S.rooms)
+      if (d[idx(q.x, q.y)] <= 2 && !S.explored.has(idx(q.x, q.y))) { S.explored.add(idx(q.x, q.y)); n++; }
+    log(`途中遭遇：一位避战的老者为你指点周遭地形——${n} 个房间的迷雾散去。`, 'good');
+    showTravelEvent('guide', '老者指路', `一位避战的老者展开羊皮卷，为你指点周遭地形。<br><b>${n} 个房间</b>的迷雾散去`);
+  }
 }
 
 /* ---------------- 远程打击（龙骑士狙击 + 投弹手轰炸，2 格，1 AP，无还击） ---------------- */
@@ -1016,7 +1650,7 @@ function rangedStrike(x, y) {
 /* ---------------- 宝藏 ---------------- */
 /* 分层宝藏池（全 16 个：白 8 / 蓝 5 / 紫 3）
  * 中层（5）：急急如律令·白 / 木料包·白 / 安全房延时·白 / 天道微光·蓝 / 回溯·紫
- * 上层（6）：摆渡人亲和·白 / 急急如律令·白 / 传送阵吸引·蓝 / 天照之眼·蓝 / 不沉之誓·紫
+ * 上层（6）：摆渡人亲和·白 / 急急如律令·白 / 裂缝吸引·蓝 / 天照之眼·蓝 / 不沉之誓·紫
  * 下层（5）：怨气缓和·白 / 木料包·白 / 兵不血刃符·蓝 / 天照之眼·蓝 / 霜·冻·紫 */
 const TREASURE_POOL = [
   { key: 'ap',    name: '急急如律令', quality: 'white',  desc: '立即获得 3 行动点' },
@@ -1055,11 +1689,11 @@ function useTreasure(i) {
     case 'safe': S.passive.safeDelay = true; log('使用【安全房延时】，此后安全房消耗减半。', 'good'); break;
     case 'ferry': if (S.upper) { S.upper.ferryBoost = true; log('使用【摆渡人亲和】，此后引渡距离 +50%。', 'good'); } break;
     case 'portal-lure':
-      if (S.upper) { S.upper.lureTurns = 2; log('使用【传送阵吸引】，2 天内追兵被引向传送阵浮岛。', 'good'); }
-      else { log('【传送阵吸引】只能在上层使用。', 'bad'); render(); return; }
+      if (S.upper) { S.upper.lureTurns = 2; log('使用【裂缝吸引】，2 天内追兵被引向裂缝浮岛。', 'good'); }
+      else { log('【裂缝吸引】只能在上层使用。', 'bad'); render(); return; }
       break;
     case 'reveal':
-      if (S.upper) { S.upper.revealed = true; log('使用【天照之眼】，金色特异岛与传送阵岛永久标记。', 'good'); }
+      if (S.upper) { S.upper.revealed = true; log('使用【天照之眼】，金色特异岛与裂缝岛永久标记。', 'good'); }
       else if (S.lower) { S.lower.explorePts += 2; log('使用【天照之眼】，深渊结构尽收眼底：探索值 +2。', 'good'); }
       break;
     case 'oath':
@@ -1097,37 +1731,46 @@ function transferArmy(pct) {
 }
 
 function gotoUpper(via, level) {
+  ucamReset();   // 换层回中
   if (typeof genUpper !== 'function') { log('上层模块未加载。', 'bad'); return; }
   if (!S.upper) genUpper();
   const U = S.upper;
-  if (via === 'crack') transferArmy(level * 0.2);
+  if (via === 'crack') transferArmy((level + 1) * 0.2);   // 上行单程税：1/2/3 级携带 40%/60%/80%
   U.entries++;
   refreshSkyEnemies();
-  // 落点：裂缝落上层裂缝岛，传送阵落上层传送阵岛
-  const spots = U.islands.filter(i => (via === 'crack' ? i.crack > 0 : i.portal));
-  const dest = spots[Math.floor(Math.random() * spots.length)] || U.islands[0];
+  // 落点：裂缝落上层裂缝岛，传送阵落上层传送阵岛；必须是无敌军的岛（防止一落地就被围歼）
+  const spots = U.islands.filter(i => i.crack > 0);
+  let safe = spots.filter(i => skyEnemiesAt(i.id).length === 0);
+  if (!safe.length) safe = U.islands.filter(i => skyEnemiesAt(i.id).length === 0);
+  const pool = safe.length ? safe : spots;
+  const dest = pool[Math.floor(Math.random() * pool.length)] || U.islands[0];
   U.playerIsl = dest.id;
   S.layer = 'upper';
   S.selected = null;
-  pushAnim({ kind: 'warp', mode: via === 'crack' ? 'crack' : 'portal', dest: 'upper', dur: 950 });
+  pushAnim({ kind: 'warp', mode: 'crack', dest: 'upper', dur: 1700 });
   startAnims();
-  log(`你穿越${via === 'crack' ? '裂缝' : '传送阵'}，升上了「天空之城」。`, 'day');
+  log('你穿越裂缝，升上了「天空之城」。', 'day');
+  if (typeof tutorialEvent === 'function') tutorialEvent('upper');
   if (typeof skyResolveBattles === 'function') skyResolveBattles(); // 落点有敌军立即接战
   buildActionPanel();
 }
 
 function gotoMid(via, level) {
-  if (via === 'crack') transferArmy(level * 0.2);
+  ucamReset();   // 换层回中
+  // 回中层不收税：凯旋而归，全兵力带回（失散只发生在上行）
   S.midEntries++;
   refreshMidEnemies();
-  const spots = S.rooms.filter(r => (via === 'crack' ? r.crack > 0 : r.portal) && !r.collapsed);
-  const dest = spots[Math.floor(Math.random() * spots.length)] || room(S.spawn.x, S.spawn.y);
+  const spots = S.rooms.filter(r => r.crack > 0 && !r.collapsed);
+  let safe = spots.filter(r => enemiesAt(r.x, r.y).length === 0);
+  if (!safe.length) safe = S.rooms.filter(r => !r.collapsed && enemiesAt(r.x, r.y).length === 0);
+  const pool = safe.length ? safe : spots;
+  const dest = pool[Math.floor(Math.random() * pool.length)] || room(S.spawn.x, S.spawn.y);
   S.player.x = dest.x; S.player.y = dest.y;
   S.layer = 'mid';
   S.selected = dest;
-  pushAnim({ kind: 'warp', mode: via === 'crack' ? 'crack' : 'portal', dest: 'mid', dur: 950 });
+  pushAnim({ kind: 'warp', mode: 'crack', dest: 'mid', dur: 1700 });
   startAnims();
-  log(`你穿越${via === 'crack' ? '裂缝' : '传送阵'}，降回了「大地之殇」。`, 'day');
+  log('你穿越裂缝，降回了「大地之殇」——凯旋不收税，全兵力带回。', 'day');
   resolveRoomBattles();
   buildActionPanel();
 }
@@ -1155,6 +1798,7 @@ function refreshMidEnemies() {
 }
 
 function enterAbyss() {
+  ucamReset();   // 换层回中
   if (S.tunnelsUsed >= 3) { log('暗黑甬道已经彻底关闭（最多进入 3 次）。', 'bad'); return; }
   if (typeof genLower !== 'function') { log('下层模块未加载。', 'bad'); return; }
   S.returnRoom = { x: S.player.x, y: S.player.y };
@@ -1162,9 +1806,10 @@ function enterAbyss() {
   genLower();
   S.layer = 'lower';
   S.selected = null;
-  pushAnim({ kind: 'warp', mode: 'tunnel', dest: 'lower', dur: 1000 });
+  pushAnim({ kind: 'warp', mode: 'tunnel', dest: 'lower', dur: 1700 });
   startAnims();
   log(`你踏入暗黑甬道，坠入「地底深渊」。地面时间将流逝 ${S.lower.outsideDays} 天！`, 'day');
+  if (typeof tutorialEvent === 'function') tutorialEvent('lower');
   buildActionPanel();
 }
 
@@ -1172,22 +1817,29 @@ function enterAbyss() {
 function spawnEnemies() {
   const init = CONFIG.INIT_SWORD + CONFIG.INIT_SHIELD;
   const d = bfsDist(S.spawn.x, S.spawn.y);
-  const at = (dist) => S.rooms.filter(r => d[idx(r.x, r.y)] === dist && !r.base);
+  const dOf = (r) => d[idx(r.x, r.y)];
+  const at = (dist) => S.rooms.filter(r => dOf(r) === dist && !r.base);
   const rndType = () => UNIT_TYPES[Math.floor(Math.random() * UNIT_TYPES.length)];
-  // 近敌：距出生点 3~4 步（取不到就放宽到 2~5，再不行任意可达房）
-  let nearPool = at(3).concat(at(4));
-  if (!nearPool.length) nearPool = at(2).concat(at(5));
+  const notSpawn = (r) => !(r.x === S.spawn.x && r.y === S.spawn.y);
+  // 近敌：距出生点 4~5 步（取不到放宽到 3~6；初期给玩家留出发育时间）
+  let nearPool = at(4).concat(at(5));
+  if (!nearPool.length) nearPool = at(3).concat(at(6));
   if (!nearPool.length)
-    nearPool = S.rooms.filter(r => !r.base && d[idx(r.x, r.y)] >= 1 && d[idx(r.x, r.y)] !== Infinity);
+    nearPool = S.rooms.filter(r => !r.base && notSpawn(r) && dOf(r) >= 3 && dOf(r) !== Infinity);
+  if (!nearPool.length)
+    nearPool = S.rooms.filter(r => !r.base && notSpawn(r) && dOf(r) >= 1 && dOf(r) !== Infinity);
   const near = nearPool[Math.floor(Math.random() * nearPool.length)];
   const ns = Math.round(init * CONFIG.ENEMY_NEAR);
   S.enemies.push({ id: 1, x: near.x, y: near.y, size: ns, base: ns, guard: false, type: rndType() });
-  // 远敌：距出生点 ≥6 步（不足则逐级放宽），不压出生点与大本营
+  // 远敌：距出生点 ≥6 步（不足则逐级放宽，但永不低于 3 步），不压出生点与大本营
+  // 注意：--farMin 曾写在 filter 回调里，每个房间都递减一次，阈值当场崩坏导致全图乱刷（含出生格）
   let farMin = 6;
   let farPool = [];
-  while (farPool.length < 4 && farMin > 2)
-    farPool = S.rooms.filter(r => !r.base && !(r.x === near.x && r.y === near.y)
-      && d[idx(r.x, r.y)] >= --farMin && d[idx(r.x, r.y)] !== Infinity);
+  while (farPool.length < 4 && farMin >= 3) {
+    farPool = S.rooms.filter(r => !r.base && notSpawn(r) && !(r.x === near.x && r.y === near.y)
+      && dOf(r) >= farMin && dOf(r) !== Infinity);
+    farMin--;
+  }
   for (let i = 0; i < 4; i++) {
     const c = farPool.splice(Math.floor(Math.random() * farPool.length), 1)[0] || near;
     const fs = Math.round(init * CONFIG.ENEMY_FAR);
@@ -1212,12 +1864,17 @@ function enemyStep(e, tx, ty, d) {
   if (room(best[0], best[1]).camp) {
     room(best[0], best[1]).camp = false;
     log(`敌军 #${e.id} 花了一天攻破你在 (${best[0]},${best[1]}) 的营寨。`, 'bad');
-    return true;
+    return 2;   // 2 = 被工事阻停（不可急行军）
+  }
+  if (room(best[0], best[1]).caltrop) {   // 拒马桩：一次性路障，挡下一支追兵一天
+    room(best[0], best[1]).caltrop = false;
+    log(`敌军 #${e.id} 被 (${best[0]},${best[1]}) 的拒马桩挡下——拆除耗去一整天。`, 'bad');
+    return 2;
   }
   e.x = best[0]; e.y = best[1];
   // 敌军进入隔断帘幕的房间：红光闪烁
   if (room(e.x, e.y).partition) pushFx(e.x + 0.5, e.y + 0.5, 'part-red', '', 450);
-  return true;
+  return 1;   // 1 = 实际移动（可急行军）；2 = 被工事阻停；false = 未动
 }
 /* 破门：被墙壁堵死的最强一支，花整天破开一堵能缩短路径的墙（每日至多一支） */
 function enemyBreakWall(blocked, d) {
@@ -1243,7 +1900,8 @@ function moveEnemiesToward(tx, ty, alarm) {
     if (e.guard) continue;
     if (e.x === tx && e.y === ty) continue;
     if (d[idx(e.x, e.y)] === Infinity) { blocked.push(e); continue; }
-    enemyStep(e, tx, ty, d);
+    // 急行军：距离 >6 的追兵每日走两步——种田拖延不再等于甩脱追兵
+    if (enemyStep(e, tx, ty, d) === 1 && d[idx(e.x, e.y)] > 6) enemyStep(e, tx, ty, d);
   }
   enemyBreakWall(blocked, d);
 }
@@ -1255,7 +1913,7 @@ function moveEnemiesSmart(tx, ty) {
   if (!camps.length) { moveEnemiesToward(tx, ty); return; }
   const campInfo = camps.map(c => ({
     c, d: bfsDistEnemy(c.x, c.y),
-    r: S.rooms.some(q => q.portal && Math.abs(q.x - c.x) + Math.abs(q.y - c.y) <= 3) ? 7 : 5,
+    r: S.rooms.some(q => q.crack > 0 && Math.abs(q.x - c.x) + Math.abs(q.y - c.y) <= 3) ? 7 : 5,
   }));
   const mainD = bfsDistEnemy(tx, ty);
   const blocked = [];
@@ -1275,7 +1933,8 @@ function moveEnemiesSmart(tx, ty) {
     }
     if (tgt) { enemyStep(e, tgt.c.x, tgt.c.y, tgt.d); continue; }
     if (mainD[idx(e.x, e.y)] === Infinity) { blocked.push(e); continue; }
-    enemyStep(e, tx, ty, mainD);
+    // 急行军：未被营寨引开且距离 >6 的追兵每日再走一步
+    if (enemyStep(e, tx, ty, mainD) === 1 && mainD[idx(e.x, e.y)] > 6) enemyStep(e, tx, ty, mainD);
   }
   enemyBreakWall(blocked, mainD);
 }
@@ -1289,7 +1948,7 @@ function enemyPhase() {
     log(`【霜·冻】生效，敌军全员停顿（剩 ${S.freezeTurns} 天）。`);
     return;
   }
-  if (pr.life > 100 && S.layer === 'mid') {
+  if (masterRoom(pr).life > CONFIG.SAFE_LIFE && S.layer === 'mid') {
     log('你身处安全房，敌军徘徊不前。');
     return;
   }
@@ -1336,7 +1995,10 @@ function enemyPhase() {
   }
 
   if (S.layer !== 'mid') return; // 玩家不在中层，不发生遭遇战
-  for (const e of enemiesAt(p.x, p.y)) {
+  // 大房间是一个整体：敌军进入组内任何一格即追上你（与 resolveRoomBattles 口径一致）
+  const grpP = playerGroup();
+  const caught = S.enemies.filter(e => grpP.some(c => c.x === e.x && c.y === e.y));
+  for (const e of caught) {
     if (S.over) return;
     // 金蝉 Lv2：每日 1 次被追上时自动脱战——闪到相邻无敌军的开敞房间
     if (isCmdr('bai') && S.skills.b >= 2 && !S.escapeUsed) {
@@ -1355,6 +2017,7 @@ function enemyPhase() {
       }
     }
     log(`敌军 #${e.id}（${TYPE_CN[e.type]}）追上了你！`, 'bad');
+    if (typeof tutorialEvent === 'function') tutorialEvent('caught');
     if (battle(e.size, `追兵 #${e.id}（${TYPE_CN[e.type]}）`, e.type, true)) S.enemies = S.enemies.filter(x => x !== e);
     else return;
   }
@@ -1365,6 +2028,7 @@ function enemyPhase() {
 /* ---------------- 回合 / 天数 ---------------- */
 function endDay() {
   if (S.over) return;
+  if (typeof scenGateAction === 'function' && !scenGateAction('endday')) return;   // 教学引导闸门
 
   // 上/下层走各自的日结
   if (S.layer !== 'mid' && UI[S.layer] && UI[S.layer].endDay) {
@@ -1376,33 +2040,55 @@ function endDay() {
   const p = S.player;
   const r = room(p.x, p.y);
 
-  if (r.life > 100) {
+  // 超编驻扎：第一次点「结束这一天」仅警示（按钮变红待命），再点才确认
+  const ocNow = armyTotal() - roomCap(r);
+  if (ocNow > 0 && !S.enddayArm) {
+    S.enddayArm = true;
+    const sp = groupStandPoint(masterRoom(r));
+    pushFx(sp.x, sp.y, 'no-ap', `超编 ${ocNow} 人！`, 900);
+    log(`超编 ${ocNow} 人驻扎——明日房间将压损生命 ${Math.ceil(ocNow / 3)}${roomTier(masterRoom(r).life) === 3 ? '，并有士兵连夜逃散' : ''}。再点一次「结束这一天」确认驻扎。`, 'bad');
+    render();
+    return;
+  }
+  S.enddayArm = false;
+
+  if (masterRoom(r).life > CONFIG.SAFE_LIFE) {
     // 安全房：单一成本（每日消耗房间生命），敌军徘徊不前
-    const cost = S.passive.safeDelay ? CONFIG.SAFE_LIFE_COST / 2 : CONFIG.SAFE_LIFE_COST;
+    // 连续驻扎日耗递增（+2/天）：舒适区待久了会坐吃山空；安全房延时减半
+    S.safeStreak = (S.safeStreak || 0) + 1;
+    const base = (S.passive.safeDelay ? CONFIG.SAFE_LIFE_COST / 2 : CONFIG.SAFE_LIFE_COST);
+    const cost = Math.round(base + 2 * (S.safeStreak - 1) * (S.passive.safeDelay ? 0.5 : 1));
     damageRoom(r, cost, '（安全房消耗）');
-    log(`安全房庇护：房间生命 -${cost}${S.passive.safeDelay ? '（延时生效）' : ''}。`);
+    log(`安全房庇护：房间生命 -${cost}（连续驻扎第 ${S.safeStreak} 天，日耗递增）${S.passive.safeDelay ? '（延时生效）' : ''}。`);
+  } else S.safeStreak = 0;
+
+  // 天恩·信标：回中层后逐日衰减
+  if (S.beaconDays > 0) {
+    S.beaconDays--;
+    if (!S.beaconDays) log('信标的狼烟熄灭了——追兵重新隐入迷雾。', 'day');
   }
 
   // 超载驻扎：超编驻军每日压损房间（兵力反向消耗地图）
   const overCap = armyTotal() - roomCap(r);
-  if (overCap > 0 && !r.ruined && !r.collapsed) {
-    const dmg = Math.ceil(overCap / 5);
+  if (overCap > 0 && !r.collapsed) {
+    const dmg = Math.ceil(overCap / 3);
     damageRoom(r, dmg, '（超载驻扎）');
     log(`驻军超编 ${overCap} 人，房间不堪重压，生命 -${dmg}。`, 'bad');
-    // 危房养不起超编军队：每日强制逃散超编部分的 25%（计入战死）
-    if (roomTier(r.life) === 3) {
-      const desert = Math.ceil(overCap * 0.25);
-      let n = desert;
-      while (n-- > 0 && armyTotal() > 0) {
-        const t = UNIT_TYPES.reduce((a, b) => (S.player[a] >= S.player[b] ? a : b));
-        S.player[t]--; S.deadTotal++;
-      }
-      log(`危房不堪重负，${desert} 名士兵连夜逃散（计入战死）。`, 'bad');
+    // 超编逃散（全档位）：住不下的人风餐露宿、逐日溃散——每日逃散超编的 1/4，
+    // 危房档加倍到 1/2（计入战死）。惩罚直接打在兵上，但留一天转移/遣散的窗口。
+    const tier = roomTier(masterRoom(r).life);
+    const desert = Math.ceil(overCap * (tier === 3 ? 0.5 : 0.25));
+    let n = desert;
+    while (n-- > 0 && armyTotal() > 0) {
+      const t = UNIT_TYPES.reduce((a, b) => (S.player[a] >= S.player[b] ? a : b));
+      S.player[t]--; S.deadTotal++;
     }
+    log(`${tier === 3 ? '危房不堪重负' : '住不下的士兵风餐露宿'}，${desert} 名士兵连夜逃散（计入战死）。`, 'bad');
   }
 
   const enemyPosBefore = {};
   for (const e of S.enemies) enemyPosBefore[e.id] = [e.x, e.y];
+  if (typeof tutorialEvent === 'function') tutorialEvent('endday');
   enemyPhase();
   for (const e of S.enemies) {
     const b = enemyPosBefore[e.id];
@@ -1416,7 +2102,7 @@ function endDay() {
   for (const e of S.enemies) {
     if (e.guard) continue;
     const er = room(e.x, e.y);
-    if (!er.base && !er.collapsed && !er.ruined) damageRoom(er, 2, '（敌军蹂躏）');
+    if (!er.base && !er.collapsed) damageRoom(er, 2, '（敌军蹂躏）');
   }
 
   // 追杀曲线：第 7/14/21/28 天增援（上限 8 支）；第 14 天起最弱追兵每日整补
@@ -1436,14 +2122,47 @@ function endDay() {
   }
   if (S.day >= 14 && hunters.length) {
     const w = hunters.reduce((a, b) => (a.size <= b.size ? a : b));
-    w.size = Math.round(w.size * 1.2);
-    log(`追兵完成整补：最弱的一支恢复至 ${w.size} 人。`, 'bad');
+    const cap = w.base * 3;   // 整补封顶 3 倍（防无限滚雪球）
+    if (w.size >= cap) { log('追兵整补已达极限，无法再扩张。'); }
+    else {
+      w.size = Math.min(Math.round(w.size * 1.2), cap);
+      log(`追兵完成整补：最弱的一支恢复至 ${w.size} 人（上限 ${cap}）。`, 'bad');
+    }
+  }
+
+  // 大本营增援：第 10 天起驻军逐日扩充——拖得越久攻城越难
+  if (S.day >= 10 && S.garrison > 0) {
+    S.garrison += CONFIG.GARRISON_REINF;
+    if (S.day % 5 === 0) log(`斥候来报：大本营不断增兵（驻军 ${S.garrison}）——攻城宜早不宜迟。`, 'bad');
   }
 
   rebuildRooms();
 
   S.day++;
   dailyRefresh();
+
+  // 安全房长驻税：免费驻扎 SAFE_FREE_DAYS 天，此后每日行动点税递增（从次日 AP 预扣）；
+  // 税额 ≥ 次日 AP（行动点耗尽）→ 强制撤回“来时房间”
+  if (!S.over && S.layer === 'mid' && masterRoom(room(p.x, p.y)).life > CONFIG.SAFE_LIFE) {
+    const apTax = Math.max(0, (S.safeStreak || 0) - CONFIG.SAFE_FREE_DAYS);
+    if (apTax > 0) {
+      if (apTax < S.ap) {
+        S.ap -= apTax;
+        log(`安全房长驻：维持庇护消耗行动点 -${apTax}（连续驻扎第 ${S.safeStreak} 天，税额逐日递增）。`, 'bad');
+      } else {
+        const f = S.safeFrom && inMap(S.safeFrom.x, S.safeFrom.y) && !room(S.safeFrom.x, S.safeFrom.y).collapsed ? S.safeFrom : null;
+        if (f) {
+          p.x = f.x; p.y = f.y; S.selected = room(f.x, f.y);
+          log(`行动点耗尽，无力维持长驻——军队撤回 (${f.x},${f.y})。安全房的庇护到头了。`, 'bad');
+        } else {
+          S.ap = 0;
+          log(`行动点耗尽，无力维持长驻——但来时路已断，只能硬撑（本日行动点清零）。`, 'bad');
+        }
+        S.safeStreak = 0;
+      }
+    }
+  }
+
   log(`—— 第 ${S.day} 天 ——`, 'day');
 
   if (S.day === CONFIG.RETREAT_WARN && !S.retreat)
@@ -1533,13 +2252,15 @@ function animLoop() {
     const a = anims[i];
     // 进度关键点触发（如炸弹落地瞬间引爆）
     if (a.onAt && !a.didAt && now - a.start >= a.dur * (a.at || 0.85)) { a.didAt = true; a.onAt(); }
-    if (now - a.start >= a.dur) anims.splice(i, 1);
+    if (now - a.start >= a.dur) { anims.splice(i, 1); if (a.onDone) a.onDone(); }
   }
   drawMap();
   drawAnims(now);
   if (anims.length) requestAnimationFrame(animLoop);
   else animRunning = false;
 }
+/* 正在升起中的墙（分房先走后墙）：静态墙体暂不绘制，由升墙动画代劳
+ * （不做独立抑制集——绘制时直接查动画列表，动画被顶掉/结束即自动恢复） */
 /* 单位移动动画的坐标偏移（世界单位） */
 function walkOffset(a) {
   const t = Math.min(1, Math.max(0, (nowMs() - a.start) / a.dur));
@@ -1552,9 +2273,9 @@ function pushFx(wx, wy, style, text, dur) {
   pushAnim({ kind: 'fx', wx, wy, style, text, dur: dur || 600 });
   startAnims();
 }
-/* 墙体动画专用：wall-build 木板升起 / wall-break 碎裂坍塌（房间边中点） */
+/* 墙体动画专用：wall-build 木板升起 / wall-break 碎裂坍塌（房间边中点，附带边两端格坐标） */
 function pushWallAnim(x1, y1, x2, y2, kind) {
-  pushAnim({ kind, wx: (x1 + x2 + 1) / 2, wy: (y1 + y2 + 1) / 2, dur: 620 });
+  pushAnim({ kind, wx: (x1 + x2 + 1) / 2, wy: (y1 + y2 + 1) / 2, x1, y1, x2, y2, dur: 620 });
   startAnims();
 }
 function drawFx(a, t) {
@@ -1610,6 +2331,32 @@ function drawFx(a, t) {
     for (let i = 0; i < 4; i++) {
       ctx.beginPath(); ctx.arc(sx - 9 + i * 6, sy - 8 - k * 24 - i * 3, 2.5 - k, 0, Math.PI * 2); ctx.fill();
     }
+  } else if (a.style === 'rebel') {
+    // 叛军降生：黑红魂焰拔地而起 + 「叛」字浮现（下层）
+    const rise = 1 - Math.pow(1 - k, 2);   // 先快后慢
+    for (let i = 0; i < 5; i++) {
+      const ang = i * 1.256 + 0.5;
+      const fl = Math.sin(Math.min(1, k * 1.6) * Math.PI);   // 焰舌起伏
+      ctx.fillStyle = `rgba(${180 + i * 10},${40 + i * 6},35,${0.65 * (1 - k)})`;
+      ctx.beginPath();
+      ctx.ellipse(sx + Math.cos(ang) * (4 + rise * 10), sy - 6 - rise * (14 + i * 4) * (0.7 + 0.3 * fl),
+        3.2 * (1 - k * 0.6), 6 * (1 - k * 0.6), 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // 内圈黑魂核
+    ctx.fillStyle = `rgba(30,10,14,${0.7 * (1 - k)})`;
+    ctx.beginPath(); ctx.arc(sx, sy - 8 - rise * 10, 5.5 * (1 - k * 0.5), 0, Math.PI * 2); ctx.fill();
+    // 「叛」字浮现后定格上升
+    if (a.text) {
+      ctx.font = `bold ${13 + Math.round(rise * 4)}px sans-serif`; ctx.textAlign = 'center';
+      ctx.fillStyle = `rgba(255,110,90,${Math.min(1, k * 3) * (1 - k * 0.7)})`;
+      ctx.shadowColor = 'rgba(200,40,30,.9)'; ctx.shadowBlur = 8;
+      ctx.fillText(a.text, sx, sy - 18 - rise * 30);
+      ctx.shadowBlur = 0;
+    }
+    // 地面血色冲击环
+    ctx.strokeStyle = `rgba(200,50,40,${0.7 * (1 - k)})`; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.ellipse(sx, sy, 4 + rise * T * 0.45, 2 + rise * T * 0.18, 0, 0, Math.PI * 2); ctx.stroke();
   } else if (a.style === 'energy') {
     ctx.strokeStyle = `rgba(150,106,224,${0.85 * (1 - k)})`; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.arc(sx, sy - 8, 4 + k * T * 0.4, 0, Math.PI * 2); ctx.stroke();
@@ -1622,6 +2369,18 @@ function drawFx(a, t) {
     ctx.beginPath(); ctx.ellipse(sx, by, 10 + k * T * 0.35, 6 + k * T * 0.2, 0, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = `rgba(${col},${0.8 * (1 - k)})`; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.ellipse(sx, by, 6 + k * T * 0.3, 4 + k * T * 0.16, 0, 0, Math.PI * 2); ctx.stroke();
+  } else if (a.style === 'no-ap') {
+    // 行动点不足：红字在军团头顶急颤两下 → 上浮消散 + 地面警示环
+    const shake = k < 0.35 ? Math.sin(k * 55) * 3.5 * (1 - k / 0.35) : 0;
+    const yy = sy - 22 - Math.max(0, k - 0.25) * 34;
+    // 地面红色警示环（先闪现后消散）
+    ctx.strokeStyle = `rgba(214,58,42,${0.65 * (1 - k)})`; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.ellipse(sx, sy, 9 + k * 20, 4.5 + k * 10, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.font = `bold ${14 - Math.round(k * 2)}px sans-serif`; ctx.textAlign = 'center';
+    ctx.lineWidth = 3.5; ctx.strokeStyle = `rgba(252,244,224,${0.95 * (1 - k)})`;
+    ctx.strokeText(a.text || '行动点不足！', sx + shake, yy);
+    ctx.fillStyle = `rgba(214,58,42,${0.95 * (1 - k * 0.75)})`;
+    ctx.fillText(a.text || '行动点不足！', sx + shake, yy);
   } else if (a.style === 'shield') {
     ctx.strokeStyle = `rgba(90,140,200,${0.9 * (1 - k)})`; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.arc(sx, sy - 8, 7 + k * 8, Math.PI * 0.8, Math.PI * 2.2); ctx.stroke();
@@ -1630,13 +2389,64 @@ function drawFx(a, t) {
 function drawWallAnim(a, t) {
   const [sx, sy] = proj(a.wx, a.wy);
   if (a.kind === 'wall-build') {
-    // 木板从地面逐段升起
-    const h = WALL_H * Math.min(1, t * 1.3);
-    ctx.fillStyle = '#a68458';
-    ctx.fillRect(sx - T * 0.28, sy - h, T * 0.56, h);
-    ctx.strokeStyle = 'rgba(100,70,30,.5)'; ctx.lineWidth = 1;
-    for (let i = 1; i < 4; i++) {
-      ctx.beginPath(); ctx.moveTo(sx - T * 0.28 + i * T * 0.14, sy - h); ctx.lineTo(sx - T * 0.28 + i * T * 0.14, sy); ctx.stroke();
+    // 木板沿接缝分段升起（带回弹）+ 崩木屑 + 落板尘雾 + 合拢金闪
+    let P1, P2;
+    if (a.x1 !== undefined) {
+      // 归一化：边永远取两端格中上/左那一条（封北门/西门时传入顺序是反的，不取 min 会画到对侧边）
+      if (a.x1 === a.x2) { const my0 = Math.min(a.y1, a.y2) + 1; P1 = proj(a.x1, my0); P2 = proj(a.x1 + 1, my0); }
+      else { const mx0 = Math.min(a.x1, a.x2) + 1; P1 = proj(mx0, a.y1); P2 = proj(mx0, a.y1 + 1); }
+    } else { P1 = [sx - T * 0.3, sy]; P2 = [sx + T * 0.3, sy]; }
+    const PL = 4;
+    for (let i = 0; i < PL; i++) {
+      const p = Math.min(1, Math.max(0, (t - i * 0.11) / 0.62));
+      if (p <= 0) continue;
+      const e = p >= 1 ? 1 : 1 + 2.2 * Math.pow(p - 1, 3) + 1.2 * Math.pow(p - 1, 2);   // easeOutBack 回弹
+      const h = WALL_H * e;
+      const Q1 = lerp2(P1, P2, i / PL), Q2 = lerp2(P1, P2, (i + 1) / PL);
+      ctx.fillStyle = i % 2 ? '#a68458' : '#b8956a';
+      ctx.beginPath();
+      ctx.moveTo(Q1[0], Q1[1]); ctx.lineTo(Q2[0], Q2[1]);
+      ctx.lineTo(Q2[0], Q2[1] - h); ctx.lineTo(Q1[0], Q1[1] - h);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(100,70,30,.4)'; ctx.lineWidth = 1; ctx.stroke();
+      if (p >= 1) {   // 板顶亮檐
+        ctx.fillStyle = '#d9c4a0';
+        ctx.beginPath();
+        ctx.moveTo(Q1[0], Q1[1] - h); ctx.lineTo(Q2[0], Q2[1] - h);
+        ctx.lineTo(Q2[0], Q2[1] - h - 2.5); ctx.lineTo(Q1[0], Q1[1] - h - 2.5);
+        ctx.closePath(); ctx.fill();
+      } else if (p > 0.7) {   // 落板尘雾
+        const dph = (p - 0.7) / 0.3;
+        ctx.fillStyle = `rgba(205,185,145,${0.4 * (1 - dph)})`;
+        ctx.beginPath();
+        ctx.ellipse((Q1[0] + Q2[0]) / 2, (Q1[1] + Q2[1]) / 2, 5 + dph * 12, 2.5 + dph * 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    // 崩出的木屑：从墙线抛出，旋转着抛物线落下（升墙期内）
+    let seed = Math.round(a.wx * 313 + a.wy * 577) || 7;
+    const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+    for (let j = 0; j < 9; j++) {
+      const off = rnd(), dir = rnd() < 0.5 ? -1 : 1, spd = 14 + rnd() * 22, rot = rnd() * 3;
+      const s0 = 0.06 + (j % 4) * 0.11, dC = 0.34;
+      if (t < s0 || t > s0 + dC) continue;
+      const ct = (t - s0) / dC;
+      const B = lerp2(P1, P2, off);
+      const cx = B[0] + dir * spd * ct * 1.6;
+      const cy = B[1] - (26 * ct - 34 * ct * ct) * (0.7 + spd / 40);
+      ctx.save();
+      ctx.translate(cx, cy); ctx.rotate(rot + ct * 5 * dir);
+      ctx.fillStyle = `rgba(${170 + (j % 3) * 15},${125 + (j % 3) * 10},70,${0.9 * (1 - ct * 0.6)})`;
+      ctx.fillRect(-2.5, -1.2, 5, 2.4);
+      ctx.restore();
+    }
+    // 合拢金闪（收尾）
+    if (t > 0.86) {
+      const fk = (t - 0.86) / 0.14;
+      ctx.strokeStyle = `rgba(240,210,140,${0.7 * (1 - fk)})`; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(P1[0], P1[1]); ctx.lineTo(P2[0], P2[1]);
+      ctx.stroke();
     }
   } else {
     // 碎裂：木屑飞散 + 尘雾（破墙专属）
@@ -1650,12 +2460,31 @@ function drawWallAnim(a, t) {
     ctx.beginPath(); ctx.arc(sx, sy - 8, 8 + t * T * 0.5, 0, Math.PI * 2); ctx.fill();
   }
 }
+/* 滑岛拖尾速度线（st=滑动进度 0~1，easeOutCubic 快推慢停） */
+function drawSlideTrail(a, st) {
+  const e = 1 - Math.pow(1 - st, 3);
+  const ix = a.tx + (a.fx - a.tx) * (1 - e), iy = a.ty + (a.fy - a.ty) * (1 - e);
+  const [cx, cy] = proj(ix, iy);
+  const [cx2, cy2] = proj(ix + (a.tx - a.fx) * 0.1, iy + (a.ty - a.fy) * 0.1);
+  const svx = cx2 - cx, svy = cy2 - cy, sl = Math.hypot(svx, svy) || 1;
+  const fade = (1 - st) * 0.75;
+  for (let i = 0; i < 3; i++) {
+    const off = (i - 1) * 9, d0 = 22 + i * 7, d1 = 38 + i * 9;
+    ctx.strokeStyle = `rgba(130,145,165,${fade * (0.85 - i * 0.2)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - svx / sl * d0 - svy / sl * off, cy - svy / sl * d0 + svx / sl * off);
+    ctx.lineTo(cx - svx / sl * d1 - svy / sl * off, cy - svy / sl * d1 + svx / sl * off);
+    ctx.stroke();
+  }
+}
 function drawAnims(now) {
   for (const a of anims) {
     const t = (now - a.start) / a.dur;
     if (t < 0 || t >= 1) continue;
     if (a.kind === 'warp') {
-      // 层间转场：颜色=目的地层主色，效果=旅行方式，中央标注目的层名
+      // 层间转场（元气骑士式瞳孔转场）：目的层主色全遮盖驻留 + 层名，
+      // 后段从中央瞳孔式展开，露出新层。遮盖节奏 0~45% 驻留、45%~100% 展开。
       const DEST = {
         upper: { tag: '上 层', name: '天空之城', bg: [191, 224, 244], text: '#2c4f84', accent: [255, 255, 255] },
         mid:   { tag: '中 层', name: '大地之殇', bg: [238, 224, 192], text: '#6a4a2a', accent: [166, 132, 88] },
@@ -1663,43 +2492,65 @@ function drawAnims(now) {
       };
       const d = DEST[a.dest] || DEST.mid;
       const k = t;
-      const cover = k < 0.5 ? k * 2 : (1 - k) * 2;   // 0→1→0 遮盖曲线
       const [br, bg_, bb] = d.bg;
-      ctx.fillStyle = `rgba(${br},${bg_},${bb},${cover * 0.94})`;
-      ctx.fillRect(0, 0, VW, VH);
       const [ar, ag, ab] = d.accent;
-      if (a.mode === 'crack') {
-        // 裂缝：螺旋涡流
-        for (let i = 0; i < 4; i++) {
-          ctx.strokeStyle = `rgba(${ar},${ag},${ab},${cover * (0.9 - i * 0.18)})`;
-          ctx.lineWidth = 2.5;
-          const r = (1 - cover * 0.85) * (60 + i * 45);
-          ctx.beginPath(); ctx.arc(VW / 2, VH / 2, r, i * 1.3 + k * 4, i * 1.3 + k * 4 + Math.PI * 1.4); ctx.stroke();
-        }
-      } else if (a.mode === 'portal') {
-        // 传送阵：金光扩散环
-        for (let i = 0; i < 3; i++) {
-          ctx.strokeStyle = `rgba(217,169,65,${cover * (0.8 - i * 0.2)})`;
-          ctx.lineWidth = 3;
-          ctx.beginPath(); ctx.arc(VW / 2, VH / 2, 40 + k * (200 + i * 120), 0, Math.PI * 2); ctx.stroke();
-        }
-      } else if (a.mode === 'tunnel') {
-        // 暗黑甬道：坠落流萤
-        for (let i = 0; i < 14; i++) {
-          const ex = ((i * 397) % 100) / 100 * VW, ey = (((i * 613) % 100) / 100 + k * 0.8) * VH % VH;
-          ctx.fillStyle = `rgba(${ar},${ag},${ab},${cover * 0.6})`;
-          ctx.beginPath(); ctx.arc(ex, ey, 1.5, 0, Math.PI * 2); ctx.fill();
-        }
-      } else {
-        // surface：自深渊升起的光
-        const g = ctx.createLinearGradient(0, VH, 0, 0);
-        g.addColorStop(0, `rgba(255,246,220,${cover * 0.9})`);
-        g.addColorStop(1, 'rgba(255,246,220,0)');
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, VW, VH * (0.3 + cover * 0.7));
+      const FADE = 0.08, OPEN = 0.52;   // 节奏：快速压满 0~8% → 驻留至 52% → 瞳孔展开
+      const opening = k >= OPEN;
+      // 展开进度（easeOutCubic），未展开时为 0（全遮盖）
+      const op = opening ? 1 - Math.pow(1 - (k - OPEN) / (1 - OPEN), 3) : 0;
+      const maxR = Math.hypot(VW, VH) / 2;
+      const irisR = op * maxR;
+      // 遮盖透明度：从 55% 快速压满（目的地永不清晰呈现，消除"先见界面再见标题"的闪帧）
+      const fx = Math.min(1, k / FADE);
+      const coverA = (opening ? 1 : 0.55 + 0.45 * (fx * fx * (3 - 2 * fx))) * 0.97;
+      ctx.fillStyle = `rgba(${br},${bg_},${bb},${coverA})`;
+      ctx.beginPath();
+      ctx.rect(0, 0, VW, VH);
+      if (irisR > 0.5) ctx.arc(VW / 2, VH / 2, irisR, 0, Math.PI * 2, true);
+      ctx.fill('evenodd');
+      // 瞳孔边缘光晕
+      if (opening && irisR > 0.5) {
+        ctx.strokeStyle = `rgba(${ar},${ag},${ab},${0.7 * (1 - op)})`;
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(VW / 2, VH / 2, irisR, 0, Math.PI * 2); ctx.stroke();
       }
-      // 目的层名标注（遮盖过半时浮现，随遮盖消退）
-      const ta = Math.max(0, Math.min(1, (cover - 0.45) / 0.5));
+      // 旅行方式装饰（随遮盖淡入，展开时淡出）
+      const decoA = Math.min(Math.min(1, k / 0.2), opening ? Math.max(0, 1 - op * 2.5) : 1);
+      if (decoA > 0) {
+        if (a.mode === 'crack') {
+          // 裂缝：螺旋涡流
+          for (let i = 0; i < 4; i++) {
+            ctx.strokeStyle = `rgba(${ar},${ag},${ab},${decoA * (0.9 - i * 0.18)})`;
+            ctx.lineWidth = 2.5;
+            const r = 60 + i * 45;
+            ctx.beginPath(); ctx.arc(VW / 2, VH / 2, r, i * 1.3 + k * 4, i * 1.3 + k * 4 + Math.PI * 1.4); ctx.stroke();
+          }
+        } else if (a.mode === 'portal') {
+          // 传送阵：金光扩散环
+          for (let i = 0; i < 3; i++) {
+            ctx.strokeStyle = `rgba(217,169,65,${decoA * (0.8 - i * 0.2)})`;
+            ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.arc(VW / 2, VH / 2, 40 + k * (200 + i * 120), 0, Math.PI * 2); ctx.stroke();
+          }
+        } else if (a.mode === 'tunnel') {
+          // 暗黑甬道：坠落流萤
+          for (let i = 0; i < 14; i++) {
+            const ex = ((i * 397) % 100) / 100 * VW, ey = (((i * 613) % 100) / 100 + k * 0.8) * VH % VH;
+            ctx.fillStyle = `rgba(${ar},${ag},${ab},${decoA * 0.6})`;
+            ctx.beginPath(); ctx.arc(ex, ey, 1.5, 0, Math.PI * 2); ctx.fill();
+          }
+        } else {
+          // surface：自深渊升起的光
+          const g = ctx.createLinearGradient(0, VH, 0, 0);
+          g.addColorStop(0, `rgba(255,246,220,${decoA * 0.9})`);
+          g.addColorStop(1, 'rgba(255,246,220,0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, VW, VH * 0.7);
+        }
+      }
+      // 目的层名：遮盖压满后浮现，驻留段保持，展开后淡出
+      const taIn = Math.max(0, Math.min(1, (k - FADE) / 0.14));
+      const ta = opening ? Math.min(taIn, Math.max(0, 1 - op * 2.2)) : taIn;
       if (ta > 0) {
         ctx.save();
         ctx.globalAlpha = ta;
@@ -1707,15 +2558,101 @@ function drawAnims(now) {
         ctx.fillStyle = d.text;
         ctx.shadowColor = a.dest === 'lower' ? 'rgba(150,120,220,.6)' : 'rgba(255,255,255,.8)';
         ctx.shadowBlur = 12;
-        ctx.font = '600 17px sans-serif';
-        ctx.fillText(d.tag, VW / 2, VH / 2 - 34);
-        ctx.font = 'bold 44px sans-serif';
-        ctx.fillText(d.name, VW / 2, VH / 2 + 16);
+        ctx.font = '600 20px sans-serif';
+        ctx.fillText(d.tag, VW / 2, VH / 2 - 40);
+        ctx.font = 'bold 52px sans-serif';
+        ctx.fillText(d.name, VW / 2, VH / 2 + 20);
         ctx.restore();
       }
       continue;
     }
     if (a.kind === 'fx') { drawFx(a, t); continue; }
+    if (a.kind === 'cross-birth') {
+      // 交汇生成：四条通道自端点向新平台生长（前 55%）→ 新平台光晕中浮现（45% 起）
+      const [gx, gy] = proj(a.x, a.y);
+      const growT = Math.min(1, t / 0.55);
+      for (const [ex, ey] of a.ends) {
+        const [px, py] = proj(ex, ey);
+        const mx = px + (gx - px) * growT, my = py + (gy - py) * growT;
+        ctx.strokeStyle = `rgba(150,116,235,${0.9 - t * 0.3})`; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(mx, my); ctx.stroke();
+        ctx.fillStyle = `rgba(200,180,255,${0.8 * (1 - t)})`;
+        ctx.beginPath(); ctx.arc(mx, my, 2.5, 0, Math.PI * 2); ctx.fill();
+      }
+      if (t > 0.45) {
+        const bt = Math.min(1, (t - 0.45) / 0.55);
+        const e = 1 - Math.pow(1 - bt, 3);
+        // 光晕扩散
+        ctx.strokeStyle = `rgba(180,150,255,${0.7 * (1 - bt)})`; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.ellipse(gx, gy, T * (0.3 + bt * 0.5), T * (0.17 + bt * 0.28), 0, 0, Math.PI * 2); ctx.stroke();
+        // 平台浮现（缓出放大）
+        const rx = T * 0.55 * e, ry = T * 0.31 * e;
+        ctx.fillStyle = `rgba(168,158,194,${0.9 * e})`;
+        ctx.beginPath(); ctx.ellipse(gx, gy, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = `rgba(215,205,245,${0.6 * e})`; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.ellipse(gx, gy, rx, ry, 0, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+      }
+      continue;
+    }
+    if (a.kind === 'snap') {
+      // 通道绷断：残线红光急闪 + 中点火花四溅（下层徙台拉断）
+      const [x1, y1] = proj(a.x1, a.y1), [x2, y2] = proj(a.x2, a.y2);
+      const flick = 0.5 + 0.5 * Math.sin(t * 42);
+      ctx.strokeStyle = `rgba(230,80,60,${(1 - t) * (0.5 + 0.5 * flick)})`;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.setLineDash([]);
+      // 断口火花
+      const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+      let ss = 991;
+      const srnd = () => (ss = (ss * 9301 + 49297) % 233280) / 233280;
+      for (let i = 0; i < 7; i++) {
+        const ang = srnd() * Math.PI * 2, spd = 12 + srnd() * 26;
+        const dx = Math.cos(ang) * spd * t, dy = Math.sin(ang) * spd * t + 14 * t * t;
+        ctx.fillStyle = `rgba(255,${140 + Math.round(srnd() * 60)},70,${0.9 * (1 - t)})`;
+        ctx.beginPath(); ctx.arc(mx + dx, my + dy, 1.8, 0, Math.PI * 2); ctx.fill();
+      }
+      continue;
+    }
+    if (a.kind === 'isle-slide') {
+      // 浮岛推移（反冲）：速度线拖尾，位移由 isleDrawOffset 做 easeOut 减速
+      drawSlideTrail(a, t);
+      continue;
+    }
+    if (a.kind === 'isle-push') {
+      // 摆渡人协令：前 40% 玩家岛发令 → 光球传信 → 目标岛接收闪光，随后岛体滑出拖尾
+      const [px_, py_] = proj(a.px, a.py);
+      const [tx_, ty_] = proj(a.fx, a.fy);
+      if (t < 0.4) {
+        const ft = t / 0.4;
+        // 虚线链路（呼吸闪烁）
+        ctx.strokeStyle = `rgba(42,154,168,${0.35 + 0.3 * Math.sin(t * 40)})`;
+        ctx.lineWidth = 2; ctx.setLineDash([6, 6]);
+        ctx.beginPath(); ctx.moveTo(px_, py_); ctx.lineTo(tx_, ty_); ctx.stroke();
+        ctx.setLineDash([]);
+        // 玩家岛号令光环（扩散）
+        ctx.strokeStyle = `rgba(42,154,168,${0.8 * (1 - ft)})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(px_, py_, 10 + ft * 26, 0, Math.PI * 2); ctx.stroke();
+        // 传信光球
+        const bx = px_ + (tx_ - px_) * ft, by = py_ + (ty_ - py_) * ft;
+        ctx.fillStyle = '#2a9aa8';
+        ctx.shadowColor = '#2a9aa8'; ctx.shadowBlur = 10;
+        ctx.beginPath(); ctx.arc(bx, by, 4, 0, Math.PI * 2); ctx.fill();
+        ctx.shadowBlur = 0;
+      } else {
+        if (t < 0.55) {
+          // 接收闪光
+          const ft = (t - 0.4) / 0.15;
+          ctx.strokeStyle = `rgba(42,154,168,${0.9 * (1 - ft)})`;
+          ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.arc(tx_, ty_, 8 + ft * 30, 0, Math.PI * 2); ctx.stroke();
+        }
+        drawSlideTrail(a, (t - 0.4) / 0.6);
+      }
+      continue;
+    }
     if (a.kind === 'wall-build' || a.kind === 'wall-break') { drawWallAnim(a, t); continue; }
     if (a.kind === 'ferry') {
       // 引渡·中段：木筏载军（4 名士卒 + 摆渡人），弧线飞渡
@@ -1786,6 +2723,109 @@ function drawAnims(now) {
           ctx.fillText(`-${a.pl}`, cx - T * 0.3, cy - 14 - k * 14);
         }
       }
+    } else if (a.kind === 'boon-get') {
+      // 天恩获得横幅：顶部弹卡（菱形图标 + 名称 + 所得），淡入驻留淡出
+      const fade = Math.min(1, t * 5) * (t > 0.8 ? (1 - t) / 0.2 : 1);
+      const w2 = 280, h2 = 54, x0 = VW / 2 - w2 / 2, y0 = VH * 0.10 - (1 - Math.min(1, t * 4)) * 16;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, fade);
+      ctx.fillStyle = 'rgba(255,250,235,.95)';
+      ctx.fillRect(x0, y0, w2, h2);
+      ctx.strokeStyle = a.color || '#c9a227'; ctx.lineWidth = 2.5;
+      ctx.strokeRect(x0, y0, w2, h2);
+      ctx.save(); ctx.translate(x0 + 28, y0 + h2 / 2); ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = a.color || '#c9a227'; ctx.fillRect(-7, -7, 14, 14);
+      ctx.strokeStyle = '#fffbe8'; ctx.lineWidth = 1.5; ctx.strokeRect(-7, -7, 14, 14);
+      ctx.restore();
+      ctx.fillStyle = '#5a3a15'; ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'left';
+      ctx.fillText(`天恩 · ${a.name}`, x0 + 48, y0 + 23);
+      ctx.font = '12px sans-serif'; ctx.fillStyle = '#7a6a45';
+      ctx.fillText(a.text || '', x0 + 48, y0 + 41);
+      ctx.restore();
+    } else if (a.kind === 'thunder-cam') {
+      // 轰雷画中画：小窗展示中层目标房遭雷击（0~35% 劈落闪烁，35~60% 白闪，之后伤亡数字升起）
+      const w2 = 250, h2 = 160, x0 = VW / 2 - w2 / 2, y0 = VH * 0.14;
+      const fade = Math.min(1, t * 5) * (t > 0.85 ? (1 - t) / 0.15 : 1);
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, fade);
+      ctx.fillStyle = '#202838';
+      ctx.fillRect(x0, y0, w2, h2);
+      ctx.strokeStyle = '#c9a227'; ctx.lineWidth = 2;
+      ctx.strokeRect(x0, y0, w2, h2);
+      ctx.fillStyle = '#c9b98f';
+      ctx.fillRect(x0 + 20, y0 + h2 - 55, w2 - 40, 40);
+      ctx.fillStyle = '#e8dcba'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(`中层 (${a.tx2},${a.ty2}) · 雷击落点`, x0 + w2 / 2, y0 + 16);
+      for (let i = 0; i < 4; i++) drawSoldier(x0 + w2 / 2 - 36 + i * 24, y0 + h2 - 22, 0.9, 'enemy');
+      if (t < 0.55) {
+        const flick = t < 0.35 ? 1 : (Math.sin(t * 90) > 0 ? 0.9 : 0.25);
+        // 锯齿雷体：先算路径，再画光晕 + 亮芯两层
+        let bx2 = x0 + w2 / 2, by2 = y0 + 20, sd = 7;
+        ctx.beginPath();
+        ctx.moveTo(bx2, by2);
+        while (by2 < y0 + h2 - 58) {
+          sd = (sd * 9301 + 49297) % 233280;
+          bx2 += (sd / 233280 - 0.5) * 36; by2 += 14;
+          ctx.lineTo(bx2, by2);
+        }
+        ctx.strokeStyle = `rgba(250,240,160,${0.35 * flick})`; ctx.lineWidth = 8;
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(255,246,190,${flick})`; ctx.lineWidth = 4;
+        ctx.stroke();
+      }
+      if (t >= 0.35 && t < 0.6) {
+        ctx.fillStyle = `rgba(255,250,225,${0.75 * (1 - (t - 0.35) / 0.25)})`;
+        ctx.fillRect(x0 + 2, y0 + 2, w2 - 4, h2 - 4);
+      }
+      if (t >= 0.5) {
+        const k2 = (t - 0.5) / 0.5;
+        ctx.font = `bold ${15 + Math.round(k2 * 3)}px sans-serif`;
+        ctx.fillStyle = `rgba(220,70,50,${1 - k2 * 0.4})`;
+        ctx.fillText(`-${a.dmg}`, x0 + w2 / 2, y0 + h2 - 62 - k2 * 20);
+      }
+      ctx.restore();
+    } else if (a.kind === 'soulclash') {
+      // 下层魂战：怨魂自四周旋进围拢（而非两军对冲），爆散为青白魂爆 + 收编魂火上浮
+      // （平台上站满己方魂军，所有特效整体上移、放大，避免被魂军人群淹没）
+      const [cx, cy] = proj(a.wx, a.wy);
+      if (t < 0.5) {
+        const e = t / 0.5;
+        const R = T * 1.0 * (1 - e) + T * 0.15;
+        for (let i = 0; i < 4; i++) {
+          const ang = i * (Math.PI / 2) + e * 2.2;   // 边围拢边旋进
+          const gx = cx + Math.cos(ang) * R, gy = cy - 18 + Math.sin(ang) * R * 0.5;
+          if (typeof drawWraith === 'function') drawWraith(gx, gy, T / 105, i * 2.1);
+        }
+        // 被围的目标原地颤动
+        const jx = Math.sin(t * 60) * 1.5;
+        if (a.tk >= 0 && typeof drawTribe === 'function') {
+          for (let i = 0; i < 3; i++) drawTribe(cx + jx + (i - 1) * T * 0.16, cy - 8, T / 115, a.tk % 3);
+        } else if (typeof drawWraith === 'function') {
+          for (let i = 0; i < 3; i++) drawWraith(cx + jx + (i - 1) * T * 0.14, cy - 8, T / 115, 9 + i);
+        }
+      } else {
+        const k = (t - 0.5) / 0.5;
+        // 青白魂爆（区别于中层的金色碰撞闪光）
+        ctx.strokeStyle = `rgba(150,210,250,${0.9 * (1 - k)})`; ctx.lineWidth = 3.5;
+        ctx.beginPath(); ctx.arc(cx, cy - 24, 8 + k * T * 0.75, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = `rgba(210,236,255,${0.5 * (1 - k)})`;
+        ctx.beginPath(); ctx.arc(cx, cy - 24, 5 + k * T * 0.45, 0, Math.PI * 2); ctx.fill();
+        // 收编的魂火升起
+        for (let i = 0; i < 5; i++) {
+          const ang = i * 1.256 + 0.4;
+          const px = cx + Math.cos(ang) * (10 + k * 14), py = cy - 26 - k * 34 - i * 2;
+          ctx.fillStyle = `rgba(170,220,250,${0.9 * (1 - k)})`;
+          ctx.beginPath(); ctx.arc(px, py, 2, 0, Math.PI * 2); ctx.fill();
+        }
+        // 伤亡数字：部落暗红 / 魂军青蓝
+        ctx.font = `bold ${13 + Math.round(k * 2)}px sans-serif`; ctx.textAlign = 'center';
+        ctx.fillStyle = `rgba(200,70,50,${1 - k})`;
+        ctx.fillText(`-${a.el}`, cx + T * 0.3, cy - 34 - k * 18);
+        if (a.pl > 0) {
+          ctx.fillStyle = `rgba(120,190,240,${1 - k})`;
+          ctx.fillText(`-${a.pl}`, cx - T * 0.3, cy - 34 - k * 14);
+        }
+      }
     } else if (a.kind === 'bolt') {
       const e = t * (2 - t);
       const [sx, sy] = proj(a.fx + (a.tx - a.fx) * e, a.fy + (a.ty - a.fy) * e);
@@ -1835,6 +2875,10 @@ function drawAnims(now) {
   }
 }
 
+/* 用户视口（仅上/下层：无迷雾，允许查看远方）：拖拽平移 + 滚轮缩放（光标为心），双击回中。
+ * 中层有战争迷雾，不提供。挂在 proj/unproj 上：绘制与命中测试自动一致。 */
+const UCAM = { k: 1, ox: 0, oy: 0 };
+function ucamReset() { UCAM.k = 1; UCAM.ox = 0; UCAM.oy = 0; }
 function proj(x, y) { return [OX + (x + y * PROJ_DX) * T, OY + y * PROJ_DY * T]; }
 function lerp2(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; }
 
@@ -1854,17 +2898,56 @@ function setView(minX, minY, worldW, worldH, topPad) {
   OY = (VH - worldH * T) / 2 + (topPad || 0) / 2 - minY * T;
 }
 
+/* 平滑相机：各层相机函数只给目标值，实际值每帧指数趋近（跟随部队滑行，不跳变）。
+ * 首次/显式 snap 时直接到位；未收敛且没有动画驱动渲染时，自驱动补齐剩余帧直至收敛 */
+let camTx = null, camTy = null, camTt = null, camRAF = false;
+let camCine = null, camCineUntil = 0;
+/* 运镜锁定（如下层交汇生成）：把当前视角定住 durMs 毫秒，让玩家看清地图变化，到期自动滑回 */
+function camCinematic(durMs) {
+  camCine = { tOX: OX, tOY: OY, tT: T };
+  camCineUntil = nowMs() + durMs;
+}
+function camSet(tOX, tOY, tT, snap) {
+  if (camCine && nowMs() < camCineUntil) { tOX = camCine.tOX; tOY = camCine.tOY; tT = camCine.tT; }
+  if (S.layer !== 'mid') {   // 用户视口（上/下层）：并入平滑相机目标，T 变化则一切 T 尺寸同步缩放
+    tOX = tOX * UCAM.k + UCAM.ox; tOY = tOY * UCAM.k + UCAM.oy; tT = tT * UCAM.k;
+  }
+  if (snap || camTt === null) { OX = tOX; OY = tOY; T = tT; }
+  else {
+    const k = 0.13;
+    OX += (tOX - OX) * k; OY += (tOY - OY) * k; T += (tT - T) * k;
+    if (Math.abs(tOX - OX) < 1) OX = tOX;
+    if (Math.abs(tOY - OY) < 1) OY = tOY;
+    if (Math.abs(tT - T) < 0.5) T = tT;
+  }
+  camTx = tOX; camTy = tOY; camTt = tT;
+  if ((OX !== tOX || OY !== tOY || T !== tT) && typeof requestAnimationFrame === 'function' && !camRAF) {
+    camRAF = true;
+    const step = () => {
+      if (OX === camTx && OY === camTy && T === camTt) { camRAF = false; return; }
+      drawMap();   // 相机平滑期间只有画布内容变化，侧栏/顶栏 DOM 不必每帧重建
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+}
+
 /* 中层跟随相机：固定缩放，以玩家为视觉中心（元气骑士式，不夹边）。
  * 视觉中心随玩家在地图中的位置动态偏移：身处角落时更多展示地图内侧，
  * 并整体偏左上避开右侧/底部面板的遮挡区 */
 function setCamera() {
   const p = S.player;
-  T = Math.min(VW / 9, VH / 4.5);
-  const fx = (p.x + 0.5) / CONFIG.W, fy = (p.y + 0.5) / CONFIG.H;
+  // 行军动画期间追踪部队的视觉位置（而非逻辑落点），相机与部队同节拍
+  let ox = 0, oy = 0;
+  const wa = anims.find(a => a.kind === 'walk-player');
+  if (wa) [ox, oy] = walkOffset(wa);
+  const px = p.x + ox, py = p.y + oy;
+  const tT = Math.min(VW / 9, VH / 4.5);
+  const fx = (px + 0.5) / CONFIG.W, fy = (py + 0.5) / CONFIG.H;
   const cx = VW * (0.44 + (fx - 0.5) * 0.32);
   const cy = VH * (0.42 + (fy - 0.5) * 0.28);
-  OX = cx - (p.x + 0.5 + (p.y + 0.5) * PROJ_DX) * T;
-  OY = cy - (p.y + 0.5) * PROJ_DY * T + WALL_H * 0.4;
+  camSet(cx - (px + 0.5 + (py + 0.5) * PROJ_DX) * tT,
+         cy - (py + 0.5) * PROJ_DY * tT + WALL_H * 0.4, tT);
 }
 
 function poly(pts, fill, stroke, lw) {
@@ -1944,23 +3027,23 @@ function drawCamp(cx, cy, sc) {
   ctx.restore();
 }
 
-/* 设施图标（替代 emoji）：裂缝/传送阵/甬道/宝箱/密封/大本营/撤退旗/死胡同牌 */
+/* 设施图标（替代 emoji）：裂缝/传送阵/甬道/宝箱/密封/大本营/撤退旗 */
 function drawIcon(x, y, sc, kind) {
   ctx.save(); ctx.translate(x, y); ctx.scale(sc, sc);
   // 地面落影（所有设施统一，托出立体感）
   ctx.fillStyle = 'rgba(60,40,15,.25)';
   ctx.beginPath(); ctx.ellipse(0, 1.4, kind === 'base' ? 9 : 7, 2.2, 0, 0, Math.PI * 2); ctx.fill();
   if (kind === 'crack') {
-    // 裂缝：悬浮紫色旋涡 + 光晕
+    // 裂缝：悬浮天蓝旋涡 + 光晕（与上层「天空之城」同色系；紫色留给下层甬道）
     const glow = ctx.createRadialGradient(0, -4, 1, 0, -4, 9);
-    glow.addColorStop(0, 'rgba(190,140,240,.7)'); glow.addColorStop(1, 'rgba(120,70,180,0)');
+    glow.addColorStop(0, 'rgba(130,185,245,.7)'); glow.addColorStop(1, 'rgba(60,110,190,0)');
     ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(0, -4, 9, 0, Math.PI * 2); ctx.fill();
     for (let i = 0; i < 3; i++) {
-      ctx.strokeStyle = `rgba(150,90,200,${0.95 - i * 0.22})`; ctx.lineWidth = 2 - i * 0.4;
+      ctx.strokeStyle = `rgba(90,150,225,${0.95 - i * 0.22})`; ctx.lineWidth = 2 - i * 0.4;
       ctx.beginPath(); ctx.arc(0, -4, 3 + i * 2.6, i * 1.1, i * 1.1 + Math.PI * 1.5); ctx.stroke();
     }
-    ctx.fillStyle = '#2a1a44'; ctx.beginPath(); ctx.arc(0, -4, 2.6, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#c9a0f0'; ctx.beginPath(); ctx.arc(0, -4, 1.1, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#12203c'; ctx.beginPath(); ctx.arc(0, -4, 2.6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#b8dcf8'; ctx.beginPath(); ctx.arc(0, -4, 1.1, 0, Math.PI * 2); ctx.fill();
   } else if (kind === 'portal') {
     // 传送阵：立石环 + 金环 + 星核
     ctx.fillStyle = '#8a8f9a';
@@ -1991,18 +3074,32 @@ function drawIcon(x, y, sc, kind) {
     ctx.fillStyle = 'rgba(150,110,220,.55)';
     for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(-2 + i * 2, -3.5 - i * 1.8, 0.9, 0, Math.PI * 2); ctx.fill(); }
   } else if (kind === 'chest' || kind === 'sealed') {
-    // 宝箱：正面/箱盖分色 + 金箍锁扣（密封房挂锁）
-    ctx.fillStyle = '#6e3f1c'; ctx.fillRect(-6, -3, 12, 6);
-    ctx.fillStyle = '#8a5426'; ctx.fillRect(-6, -3, 12, 1.2);
-    ctx.fillStyle = '#a8743a'; ctx.fillRect(-6, -6.5, 12, 4);
-    ctx.fillStyle = '#c8924e'; ctx.fillRect(-6, -6.5, 12, 1.4);
-    ctx.fillStyle = '#d9a441'; ctx.fillRect(-1.1, -6.5, 2.2, 9.5);
-    ctx.fillStyle = '#8a6a20'; ctx.fillRect(-1.7, -2.8, 3.4, 2.8);
+    // 宝箱：弧形箱盖 + 铜皮包边 + 锁孔 + 缝口宝光（密封房挂锁）
+    // 箱体
+    ctx.fillStyle = '#6e3f1c';
+    ctx.beginPath(); ctx.moveTo(-8, -1.5); ctx.lineTo(8, -1.5); ctx.lineTo(8, 5.5); ctx.lineTo(-8, 5.5); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#8a5426'; ctx.fillRect(-8, -1.5, 16, 1.6);          // 箱口沿
+    // 弧形箱盖（外深内浅两层，出弧面感）
+    ctx.fillStyle = '#a8743a';
+    ctx.beginPath(); ctx.moveTo(-8, -1.5); ctx.quadraticCurveTo(-8, -8.8, 0, -8.8); ctx.quadraticCurveTo(8, -8.8, 8, -1.5); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#c8924e';
+    ctx.beginPath(); ctx.moveTo(-8, -1.5); ctx.quadraticCurveTo(-8, -6.6, 0, -6.6); ctx.quadraticCurveTo(8, -6.6, 8, -1.5); ctx.closePath(); ctx.fill();
+    // 铜皮包边：中竖带 + 横箍 + 两侧包角
+    ctx.fillStyle = '#d9a441';
+    ctx.fillRect(-1.3, -8.8, 2.6, 14.3);
+    ctx.fillRect(-8, 1.4, 16, 1.5);
+    ctx.fillRect(-8, -1.5, 1.7, 7); ctx.fillRect(6.3, -1.5, 1.7, 7);
+    // 锁孔
+    ctx.fillStyle = '#5a3a10';
+    ctx.beginPath(); ctx.arc(0, -0.5, 1.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillRect(-0.6, -0.5, 1.2, 2.6);
+    // 缝口宝光：箱里透出一线金
+    ctx.fillStyle = 'rgba(255,220,120,.8)'; ctx.fillRect(-6.4, -1.9, 12.8, 0.8);
     if (kind === 'sealed') {
       ctx.strokeStyle = '#e8dcc0'; ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.arc(0, -8.2, 2.2, Math.PI, 0); ctx.stroke();
-      ctx.fillStyle = '#e8dcc0'; ctx.fillRect(-2, -8.4, 4, 3.6);
-      ctx.fillStyle = '#6e3f1c'; ctx.beginPath(); ctx.arc(0, -7, 0.7, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, -9.6, 2.2, Math.PI, 0); ctx.stroke();
+      ctx.fillStyle = '#e8dcc0'; ctx.fillRect(-2, -9.8, 4, 3.6);
+      ctx.fillStyle = '#6e3f1c'; ctx.beginPath(); ctx.arc(0, -8.4, 0.7, 0, Math.PI * 2); ctx.fill();
     }
   } else if (kind === 'base') {
     // 大本营：双塔城堡（雉堞+城门）+ 红旗
@@ -2030,31 +3127,35 @@ function drawIcon(x, y, sc, kind) {
     ctx.beginPath(); ctx.moveTo(0, -11); ctx.quadraticCurveTo(4.5, -10, 8, -7.6);
     ctx.quadraticCurveTo(4.5, -6.2, 0, -4.2); ctx.closePath(); ctx.stroke();
   } else if (kind === 'shop') {
-    // 商店：条纹雨棚货摊 + 棚柱
-    ctx.strokeStyle = '#6a4a2f'; ctx.lineWidth = 1.2;
-    ctx.beginPath(); ctx.moveTo(-6.5, 3); ctx.lineTo(-6.5, -8); ctx.moveTo(6.5, 3); ctx.lineTo(6.5, -8); ctx.stroke();
-    ctx.fillStyle = '#8a6a42'; ctx.fillRect(-6, -1, 12, 4.5);
-    ctx.fillStyle = '#6e5232'; ctx.fillRect(-6, 2.2, 12, 1.3);
-    ctx.fillStyle = '#b03a2e';
-    ctx.beginPath();
-    ctx.moveTo(-8, -3); ctx.lineTo(-6.5, -8.5); ctx.lineTo(6.5, -8.5); ctx.lineTo(8, -3);
-    for (let i = 0; i < 4; i++) ctx.lineTo(6.5 - i * 4.4 - 2.2, -3), ctx.lineTo(6.5 - i * 4.4 - 2.2, -8.5), ctx.lineTo(6.5 - i * 4.4 - 4.4, -8.5);
-    ctx.closePath(); ctx.fill();
+    // 商店（元气骑士风柜台）：红白条纹大伞棚 + 梯形木柜台 + 台上三件货
+    // 棚柱
+    ctx.strokeStyle = '#6a4a2f'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(-11, 6); ctx.lineTo(-11, -11); ctx.moveTo(11, 6); ctx.lineTo(11, -11); ctx.stroke();
+    // 雨棚：条纹顶 + 波浪檐
+    ctx.fillStyle = '#b03a2e'; ctx.fillRect(-12.5, -14.5, 25, 5.5);
     ctx.fillStyle = '#f0e6d0';
-    for (let i = 0; i < 3; i++) ctx.fillRect(-6.5 + i * 4.4 + 2.2, -8.5, 2.2, 5.5);
-    ctx.fillStyle = '#d9a441';
-    ctx.fillRect(-3.4, 0, 2.6, 3); ctx.fillRect(1, 0, 2.6, 3);
-  } else if (kind === 'sign') {
-    // 死胡同：木牌 + 红叉警示
-    ctx.strokeStyle = '#5a4526'; ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.moveTo(0, 2); ctx.lineTo(0, -5); ctx.stroke();
-    ctx.fillStyle = '#a88458'; ctx.fillRect(-5, -10.5, 10, 5.5);
-    ctx.fillStyle = '#c09a68'; ctx.fillRect(-5, -10.5, 10, 1.6);
-    ctx.strokeStyle = '#6a4a2f'; ctx.lineWidth = 0.9;
-    ctx.strokeRect(-5, -10.5, 10, 5.5);
-    ctx.strokeStyle = '#b03a2e'; ctx.lineWidth = 1.6;
-    ctx.beginPath(); ctx.moveTo(-2.4, -9.4); ctx.lineTo(2.4, -6.2);
-    ctx.moveTo(2.4, -9.4); ctx.lineTo(-2.4, -6.2); ctx.stroke();
+    for (let i = 0; i < 4; i++) ctx.fillRect(-12.5 + i * 6.4 + 3.2, -14.5, 3.2, 5.5);
+    ctx.fillStyle = '#b03a2e';
+    for (let i = 0; i < 5; i++) { ctx.beginPath(); ctx.arc(-10 + i * 5, -9, 2.5, 0, Math.PI); ctx.fill(); }
+    ctx.fillStyle = '#f0e6d0';
+    for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.arc(-7.5 + i * 5, -9, 2.5, 0, Math.PI); ctx.fill(); }
+    // 柜台：台面 + 梯形前板（带板缝）
+    ctx.fillStyle = '#c9a06a'; ctx.fillRect(-10, -3, 20, 2.6);
+    ctx.fillStyle = '#8a6a42';
+    ctx.beginPath(); ctx.moveTo(-10, -0.4); ctx.lineTo(10, -0.4); ctx.lineTo(8.4, 6.5); ctx.lineTo(-8.4, 6.5); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#6e5232'; ctx.fillRect(-8.4, 5, 16.8, 1.5);
+    ctx.strokeStyle = 'rgba(60,40,15,.45)'; ctx.lineWidth = 0.8;
+    for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.moveTo(i * 5.6, -0.4); ctx.lineTo(i * 4.7, 6.5); ctx.stroke(); }
+    // 台上三件货：炸弹 / 药水 / 卷轴
+    ctx.fillStyle = '#3a3a44'; ctx.beginPath(); ctx.arc(-6, -5.4, 2.4, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#c9a227'; ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(-5, -7.4); ctx.quadraticCurveTo(-3.4, -9.4, -4.2, -10.4); ctx.stroke();
+    ctx.fillStyle = '#b03a2e'; ctx.fillRect(-0.9, -8.2, 2.4, 4.6);
+    ctx.fillStyle = '#e8728a'; ctx.fillRect(-0.9, -6.4, 2.4, 1.6);
+    ctx.fillStyle = '#d8cba8'; ctx.fillRect(-0.5, -9.4, 1.4, 1.4);
+    ctx.fillStyle = '#e8d8a8'; ctx.fillRect(4, -7.2, 4.6, 3.6);
+    ctx.strokeStyle = '#a8763a'; ctx.lineWidth = 0.8; ctx.strokeRect(4, -7.2, 4.6, 3.6);
+    ctx.fillStyle = '#a8763a'; ctx.fillRect(5.8, -7.2, 1, 3.6);
   }
   ctx.restore();
 }
@@ -2113,43 +3214,134 @@ function drawSoldier(ax, ay, sc, kind) {
   ctx.restore();
 }
 
+/* 主帅立绘：约 1.45 倍身高 + 脚下发光光环 + 披风 + 专属冠帽/兵器，与小兵明显区分 */
+function drawCommander(ax, ay, sc, id) {
+  const P = {
+    yan:  { cape: '#7e241a', armor: '#b03a2e', dark: '#8e2b20', trim: '#e8b04a', head: '#6e1c14', ring: '#e8b04a' },
+    bai:  { cape: '#dfe9f6', armor: '#8fb2e6', dark: '#5f85c2', trim: '#3f6fb5', head: '#f0f4fa', ring: '#3f6fb5' },
+    xuan: { cape: '#5a6b4f', armor: '#ad8a4e', dark: '#7d6434', trim: '#e6cb7d', head: '#5a4526', ring: '#c9a227' },
+  }[id];
+  if (!P) return;
+  ctx.save();
+  ctx.translate(ax, ay); ctx.scale(sc, sc);
+  // 阴影 + 脚下发光光环（身份标记）
+  ctx.fillStyle = 'rgba(60,40,15,.28)';
+  ctx.beginPath(); ctx.ellipse(0, 0.6, 7.5, 2.6, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = P.ring; ctx.lineWidth = 1.2;
+  ctx.shadowColor = P.ring; ctx.shadowBlur = 4;
+  ctx.beginPath(); ctx.ellipse(0, 0.6, 6.8, 2.4, 0, 0, Math.PI * 2); ctx.stroke();
+  ctx.shadowBlur = 0;
+  // 披风（肩后展开，略宽于身体）
+  ctx.fillStyle = P.cape;
+  ctx.beginPath();
+  ctx.moveTo(-4.5, -24); ctx.quadraticCurveTo(-7.5, -14, -6.2, -2);
+  ctx.lineTo(6.2, -2); ctx.quadraticCurveTo(7.5, -14, 4.5, -24);
+  ctx.closePath(); ctx.fill();
+  if (id === 'xuan') {
+    // 长袍曳地（无腿，文官轮廓）
+    ctx.fillStyle = P.armor;
+    ctx.beginPath(); ctx.moveTo(-5.5, -21); ctx.lineTo(5.5, -21);
+    ctx.lineTo(7, 0); ctx.lineTo(-7, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = P.trim; ctx.fillRect(-5.9, -12.5, 11.8, 2);
+  } else {
+    ctx.fillStyle = P.dark;
+    ctx.fillRect(-4, -9, 3.4, 9); ctx.fillRect(0.6, -9, 3.4, 9);
+    ctx.fillStyle = P.armor; ctx.fillRect(-5.5, -21, 11, 13);
+    ctx.fillStyle = P.trim; ctx.fillRect(-5.5, -11.5, 11, 2);
+    // 肩甲
+    ctx.fillStyle = P.dark;
+    ctx.beginPath(); ctx.arc(-5.8, -20, 2.6, 0, Math.PI * 2); ctx.arc(5.8, -20, 2.6, 0, Math.PI * 2); ctx.fill();
+  }
+  // 头
+  ctx.fillStyle = '#f0c795';
+  ctx.beginPath(); ctx.arc(0, -25, 4, 0, Math.PI * 2); ctx.fill();
+  if (id === 'yan') {
+    // 赤缨战盔 + 长戟
+    ctx.fillStyle = P.head;
+    ctx.beginPath(); ctx.arc(0, -26, 4.6, Math.PI, 0); ctx.fill();
+    ctx.fillRect(-4.6, -26.6, 9.2, 2);
+    ctx.fillStyle = '#d94f3d';   // 冲天赤缨
+    ctx.beginPath(); ctx.moveTo(-1.6, -30); ctx.quadraticCurveTo(0, -38, 1.6, -30); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#8a6d3b'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(7.5, 0); ctx.lineTo(7.5, -34); ctx.stroke();
+    ctx.fillStyle = '#dfe6f2';   // 戟刃 + 月牙枝
+    ctx.beginPath(); ctx.moveTo(7.5, -36); ctx.lineTo(5.6, -31); ctx.lineTo(9.4, -31); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(7.5, -31); ctx.lineTo(11, -28); ctx.lineTo(7.5, -27); ctx.closePath(); ctx.fill();
+  } else if (id === 'bai') {
+    // 银白轻盔 + 蓝翎后飘 + 双短刃
+    ctx.fillStyle = P.head;
+    ctx.beginPath(); ctx.arc(0, -26, 4.4, Math.PI, 0); ctx.fill();
+    ctx.fillRect(-4.4, -26.4, 8.8, 1.8);
+    ctx.fillStyle = P.trim; ctx.fillRect(-4.4, -26.4, 8.8, 1);   // 蓝盔带
+    ctx.strokeStyle = P.trim; ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.moveTo(0, -30); ctx.quadraticCurveTo(-6, -35, -9.5, -31.5); ctx.stroke();
+    ctx.strokeStyle = '#b6c5da'; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.moveTo(-7, -8); ctx.lineTo(-10.5, -18); ctx.stroke();   // 左刃
+    ctx.beginPath(); ctx.moveTo(7, -8); ctx.lineTo(10.5, -18); ctx.stroke();    // 右刃
+    ctx.strokeStyle = '#8a97a8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(-7, -8); ctx.lineTo(-8.2, -5.5); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(7, -8); ctx.lineTo(8.2, -5.5); ctx.stroke();
+  } else {
+    // 高冠 + 右手羽扇
+    ctx.fillStyle = P.head;
+    ctx.fillRect(-3, -33.5, 6, 6);
+    ctx.fillStyle = P.trim; ctx.fillRect(-3.6, -34.5, 7.2, 1.6);
+    ctx.fillRect(-0.8, -37, 1.6, 3);   // 冠顶金饰
+    ctx.fillStyle = '#f4eedd';
+    for (const rot of [-.95, -.6, -.25]) {
+      ctx.save(); ctx.translate(6.5, -12); ctx.rotate(rot);
+      ctx.beginPath(); ctx.ellipse(0, -3.4, 1.9, 4.4, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+    ctx.strokeStyle = '#8a6d3b'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(5.2, -10.5); ctx.lineTo(6.8, -12.5); ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /* ---------------- 中层绘制 ---------------- */
 function drawFloor(r) {
   const A = proj(r.x, r.y), B = proj(r.x + 1, r.y),
         C = proj(r.x + 1, r.y + 1), D = proj(r.x, r.y + 1);
-
-  if (r.ruined) {
-    // 废墟：统一浅木色地面 + 裂纹
-    poly([A, B, C, D], (r.x + r.y) % 2 ? '#eaddc5' : '#e7dcc2');
-    let s = idx(r.x, r.y) * 313 + 17;
-    const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280;
-    ctx.strokeStyle = 'rgba(120,80,40,.35)'; ctx.lineWidth = 1;
-    for (let i = 0; i < 5; i++) {
-      const t1 = 0.1 + rnd() * 0.8, t2 = 0.1 + rnd() * 0.8;
-      ctx.beginPath();
-      ctx.moveTo(lerp2(A, B, t1)[0], lerp2(A, B, t1)[1]);
-      ctx.lineTo(lerp2(D, C, t2)[0], lerp2(D, C, t2)[1]);
-      ctx.stroke();
-    }
-    // 木屑碎块
-    for (let i = 0; i < 5; i++) {
-      const P = lerp2(lerp2(A, B, rnd()), lerp2(D, C, rnd()), rnd());
-      ctx.fillStyle = ['#e7dcc2', '#eaddc5', '#f2e6cc'][i % 3];
-      ctx.beginPath();
-      ctx.moveTo(P[0] - 3, P[1]); ctx.lineTo(P[0], P[1] - 2 - rnd() * 3); ctx.lineTo(P[0] + 3, P[1]);
-      ctx.closePath(); ctx.fill();
-    }
-    ctx.fillStyle = 'rgba(100,70,40,.7)'; ctx.font = '10px sans-serif'; ctx.textAlign = 'center';
-    const M = lerp2(lerp2(A, B, 0.5), lerp2(D, C, 0.5), 0.5);
-    ctx.fillText('废墟（可通行）', M[0], M[1]);
-    return;
-  }
 
   poly([A, B, C, D], '#e7dcc2');
 
   if (r.collapsed) {
     let s = idx(r.x, r.y) * 131 + 7;
     const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280;
+    if (r.scorched) {
+      // 焦土：灰烬地块 + 中央烧焦警示牌（红叉 = 此路不通），无文字即传达"踏不上去"
+      poly([A, B, C, D], '#453a2e');
+      // 烧焦斑块
+      for (let i = 0; i < 7; i++) {
+        const P = lerp2(lerp2(A, B, rnd()), lerp2(D, C, rnd()), rnd());
+        ctx.fillStyle = ['#382d23', '#2f261d', '#52443a'][i % 3];
+        ctx.beginPath();
+        ctx.moveTo(P[0] - 7, P[1]); ctx.lineTo(P[0], P[1] - 4 - rnd() * 5); ctx.lineTo(P[0] + 7, P[1]);
+        ctx.closePath(); ctx.fill();
+      }
+      // 灰烬碎屑
+      ctx.fillStyle = 'rgba(210,200,185,.4)';
+      for (let i = 0; i < 6; i++) {
+        const P = lerp2(lerp2(A, B, rnd()), lerp2(D, C, rnd()), rnd());
+        ctx.fillRect(P[0], P[1], 1.6, 1.6);
+      }
+      // 烧焦警示牌：炭黑木牌 + 暗红叉（与焦土同色系，唯一的强调色）
+      const M = lerp2(lerp2(A, B, 0.5), lerp2(D, C, 0.5), 0.5);
+      const sc = T / 95;
+      ctx.strokeStyle = '#171210'; ctx.lineWidth = 1.8 * sc;
+      ctx.beginPath(); ctx.moveTo(M[0], M[1] + 7 * sc); ctx.lineTo(M[0], M[1] - 4 * sc); ctx.stroke();
+      ctx.fillStyle = '#221a14';
+      ctx.fillRect(M[0] - 9 * sc, M[1] - 13 * sc, 18 * sc, 10 * sc);
+      ctx.strokeStyle = '#4a3826'; ctx.lineWidth = 1 * sc;
+      ctx.strokeRect(M[0] - 9 * sc, M[1] - 13 * sc, 18 * sc, 10 * sc);
+      ctx.strokeStyle = 'rgba(198,62,42,.9)'; ctx.lineWidth = 2 * sc;
+      ctx.beginPath();
+      ctx.moveTo(M[0] - 4.5 * sc, M[1] - 11 * sc); ctx.lineTo(M[0] + 4.5 * sc, M[1] - 5 * sc);
+      ctx.moveTo(M[0] + 4.5 * sc, M[1] - 11 * sc); ctx.lineTo(M[0] - 4.5 * sc, M[1] - 5 * sc);
+      ctx.stroke();
+      return;
+    }
     for (let i = 0; i < 8; i++) {
       const P = lerp2(lerp2(A, B, rnd()), lerp2(D, C, rnd()), rnd());
       ctx.fillStyle = ['#e7dcc2', '#eaddc5', '#f2e6cc'][i % 3];
@@ -2164,9 +3356,28 @@ function drawFloor(r) {
   }
 
   // 满铺木地板（生命不再改变几何，改以腐烂档位贴花表现）
-  const grad = ctx.createLinearGradient(0, A[1], 0, C[1]);
+  // 合并组共用一条贯穿整房的竖向渐变（按格重置会在组内格缝处产生色差）
+  const gm0 = masterRoom(r);
+  let gTop = A[1], gBot = C[1];
+  if (gm0.area > 1) {
+    for (const c of groupCells(gm0)) {
+      gTop = Math.min(gTop, proj(c.x, c.y)[1]);
+      gBot = Math.max(gBot, proj(c.x, c.y + 1)[1]);
+    }
+  }
+  const grad = ctx.createLinearGradient(0, gTop, 0, gBot);
   grad.addColorStop(0, '#f5ead0'); grad.addColorStop(0.5, '#efe3c8'); grad.addColorStop(1, '#e7dcc2');
-  poly([A, B, C, D], grad, 'rgba(160,120,70,.25)');
+  poly([A, B, C, D], grad);
+  // 地板外轮廓按边描：与合并组同房的邻格之间不描缝（大房间地板连成一片）
+  const gm = masterRoom(r);
+  ctx.strokeStyle = 'rgba(160,120,70,.25)'; ctx.lineWidth = 1;
+  for (const [P1, P2, nx, ny] of [[A, B, r.x, r.y - 1], [B, C, r.x + 1, r.y], [C, D, r.x, r.y + 1], [D, A, r.x - 1, r.y]]) {
+    if (inMap(nx, ny)) {
+      const nr = room(nx, ny);
+      if (!nr.collapsed && masterRoom(nr) === gm) continue;
+    }
+    ctx.beginPath(); ctx.moveTo(P1[0], P1[1]); ctx.lineTo(P2[0], P2[1]); ctx.stroke();
+  }
   // 木纹横向线条
   ctx.strokeStyle = 'rgba(140,100,50,.18)'; ctx.lineWidth = 0.8;
   for (let i = 1; i < 6; i++) {
@@ -2183,9 +3394,10 @@ function drawFloor(r) {
     ctx.moveTo(P[0] - 4, P[1]); ctx.lineTo(P[0] + 4, P[1]);
     ctx.stroke();
   }
-  // 腐烂分档：磨损/破损/危房
-  const tier = roomTier(r.life);
-  if (tier >= 1) drawRot(A, B, C, D, r, tier);
+  // 腐烂分档：磨损/破损/危房（单格房；大房间由 drawMidMap 主格统一画整组大裂缝）
+  const m = masterRoom(r);
+  const tier = roomTier(m.life);
+  if (tier >= 1 && m === r && m.area === 1) drawRot(A, B, C, D, r, tier);
   // 密封房：地面金色裂纹
   if (r.sealed && !r.collapsed) {
     ctx.strokeStyle = 'rgba(217,169,65,.5)'; ctx.lineWidth = 1;
@@ -2204,16 +3416,129 @@ function drawFloor(r) {
     const P1 = lerp2(A, B, i / 4), P2 = lerp2(D, C, i / 4);
     ctx.beginPath(); ctx.moveTo(P1[0], P1[1]); ctx.lineTo(P2[0], P2[1]); ctx.stroke();
   }
-  poly([D, C, [C[0], C[1] + 6], [D[0], D[1] + 6]], '#a68458');
-  const bl = Math.hypot(C[0] - D[0], C[1] - D[1]) - 6;
-  ctx.fillStyle = 'rgba(0,0,0,.2)';
-  ctx.fillRect(D[0] + 3, D[1] + 1.5, bl, 3.5);
-  ctx.fillStyle = r.life > 100 ? '#4a9ae8' : r.life > 50 ? '#5da85f' : r.life > 20 ? '#c9a227' : '#c0392b';
-  ctx.fillRect(D[0] + 3, D[1] + 1.5, bl * Math.min(1, r.life / CONFIG.LIFE_MAX), 3.5);
-  ctx.fillStyle = 'rgba(70,48,20,.6)'; ctx.font = '9px sans-serif'; ctx.textAlign = 'left';
-  ctx.fillText(`${r.x},${r.y}`, A[0] + 3, A[1] + 10);
-  ctx.textAlign = 'right'; ctx.font = 'bold 10px sans-serif';
-  ctx.fillText(String(r.life), B[0] - 4, B[1] + 11);
+  // 南侧地面唇边：若南邻是本组房间（大房间内部），不画台阶，地板连成一片
+  const southSameGroup = r.edges.s && inMap(r.x, r.y + 1) && masterRoom(room(r.x, r.y + 1)) === m;
+  if (!southSameGroup) {
+    poly([D, C, [C[0], C[1] + 6], [D[0], D[1] + 6]], '#a68458');
+  }
+  // 生命条 + 生命数字：大房间画在组内最南格的底边（落在整房底沿，不压中间格缝），单格房画自身
+  const southMost = m.area > 1
+    ? groupCells(m).reduce((a, b) => (b.y > a.y || (b.y === a.y && b.x < a.x) ? b : a))
+    : r;
+  if (r === southMost) {
+    const bl = Math.hypot(C[0] - D[0], C[1] - D[1]) - 6;
+    ctx.fillStyle = 'rgba(0,0,0,.2)';
+    ctx.fillRect(D[0] + 3, D[1] + 1.5, bl, 3.5);
+    ctx.fillStyle = m.life > CONFIG.SAFE_LIFE ? '#4a9ae8' : m.life > 50 ? '#5da85f' : m.life > 20 ? '#c9a227' : '#c0392b';
+    ctx.fillRect(D[0] + 3, D[1] + 1.5, bl * Math.min(1, m.life / CONFIG.LIFE_MAX), 3.5);
+    ctx.textAlign = 'right'; ctx.font = 'bold 10px sans-serif';
+    ctx.fillStyle = 'rgba(70,48,20,.6)';
+    ctx.fillText(String(m.life), B[0] - 4, B[1] + 11);
+  }
+  // 坐标：大房间不逐格标（由 drawContents 在最北格统一标 ⛶N · x,y）
+  if (m.area === 1) {
+    ctx.fillStyle = 'rgba(70,48,20,.6)'; ctx.font = '9px sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText(`${r.x},${r.y}`, A[0] + 3, A[1] + 10);
+  }
+}
+
+/* 线段裁剪到单位格（Liang–Barsky，世界坐标） */
+function clipSegToCell(x1, y1, x2, y2, cx, cy) {
+  let t0 = 0, t1 = 1;
+  const dx = x2 - x1, dy = y2 - y1;
+  const p = [-dx, dx, -dy, dy], q = [x1 - cx, cx + 1 - x1, y1 - cy, cy + 1 - y1];
+  for (let i = 0; i < 4; i++) {
+    if (p[i] === 0) { if (q[i] < 0) return null; continue; }
+    const t = q[i] / p[i];
+    if (p[i] < 0) t0 = Math.max(t0, t); else t1 = Math.min(t1, t);
+  }
+  if (t0 > t1) return null;
+  return [x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy];
+}
+
+/* 大房间整组腐烂：裂缝是一整条跨房大裂缝（世界坐标生成，逐格裁剪投影）；
+ * 单格房退回 per-cell 画法。由主格统一绘制一次。 */
+function drawGroupRot(m, tier) {
+  const cells = groupCells(m);
+  if (cells.length === 1) {
+    const A = proj(m.x, m.y), B = proj(m.x + 1, m.y), C = proj(m.x + 1, m.y + 1), D = proj(m.x, m.y + 1);
+    drawRot(A, B, C, D, m, tier);
+    return;
+  }
+  let s = idx(m.x, m.y) * 613 + 29;
+  const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280;
+  const minX = Math.min(...cells.map(c => c.x)), maxX = Math.max(...cells.map(c => c.x)) + 1;
+  const minY = Math.min(...cells.map(c => c.y)), maxY = Math.max(...cells.map(c => c.y)) + 1;
+  const span = Math.hypot(maxX - minX, maxY - minY);
+  const cracks = tier === 1 ? 1 : tier === 2 ? 2 : 3;
+  ctx.strokeStyle = `rgba(90,50,30,${0.3 + tier * 0.1})`; ctx.lineWidth = 1 + tier * 0.15;
+  const drawSeg = (x1, y1, x2, y2) => {
+    for (const c of cells) {
+      const seg = clipSegToCell(x1, y1, x2, y2, c.x, c.y);
+      if (!seg) continue;
+      const Q1 = proj(seg[0], seg[1]), Q2 = proj(seg[2], seg[3]);
+      ctx.beginPath(); ctx.moveTo(Q1[0], Q1[1]); ctx.lineTo(Q2[0], Q2[1]); ctx.stroke();
+    }
+  };
+  // 主裂缝必定贯穿全房：从最远对的一端起，贪心最近邻把路径**穿过每一格的中心**
+  // （横条/竖条/L 形/T 形都不漏格），格心加抖动、两端各外探 0.35 格——从头裂到尾
+  {
+    let ca = cells[0], cb = cells[0], best = -1;
+    for (const a of cells) for (const b of cells) {
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (d > best) { best = d; ca = a; cb = b; }
+    }
+    const path = [ca];
+    const rest = cells.filter(c => c !== ca);
+    let cur = ca;
+    while (rest.length) {
+      let ni = 0, nd = 1e9;
+      for (let i = 0; i < rest.length; i++) {
+        const d = Math.hypot(rest[i].x - cur.x, rest[i].y - cur.y);
+        if (d < nd) { nd = d; ni = i; }
+      }
+      cur = rest.splice(ni, 1)[0];
+      path.push(cur);
+    }
+    const pts = path.map((c, i) => {
+      let jx = 0, jy = 0;
+      if (i > 0 && i < path.length - 1) { jx = (rnd() - 0.5) * 0.4; jy = (rnd() - 0.5) * 0.4; }
+      return [c.x + 0.5 + jx, c.y + 0.5 + jy];
+    });
+    // 两端外探
+    const ext = (P, Q, k) => {   // 从 Q 向 P 方向外探 k 格
+      const L = Math.hypot(P[0] - Q[0], P[1] - Q[1]) || 1;
+      return [P[0] + (P[0] - Q[0]) / L * k, P[1] + (P[1] - Q[1]) / L * k];
+    };
+    pts[0] = ext(pts[0], pts[1] || pts[0], 0.35);
+    pts[pts.length - 1] = ext(pts[pts.length - 1], pts[pts.length - 2] || pts[pts.length - 1], 0.35);
+    for (let i = 0; i + 1 < pts.length; i++)
+      drawSeg(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+  }
+  // 次生裂纹（破损档以上）：随机短枝，装饰用
+  for (let i = 1; i < cracks; i++) {
+    const ang = rnd() * Math.PI;
+    const ux = Math.cos(ang), uy = Math.sin(ang);
+    const mx = minX + rnd() * (maxX - minX), my = minY + rnd() * (maxY - minY);
+    const jx = (rnd() - 0.5) * span * 0.3, jy = (rnd() - 0.5) * span * 0.3;
+    const P0 = [mx - ux * span * 0.7 - jx * 0.5, my - uy * span * 0.7 - jy * 0.5];
+    const P1 = [mx + jx * 0.5, my + jy * 0.5];
+    const P2 = [mx + ux * span * 0.7 + jx * 0.5, my + uy * span * 0.7 + jy * 0.5];
+    drawSeg(P0[0], P0[1], P1[0], P1[1]);
+    drawSeg(P1[0], P1[1], P2[0], P2[1]);
+  }
+  // 腐烂斑：散布在外接域内，落在组内格子的才画
+  const patches = (tier - 1) * cells.length;
+  for (let i = 0; i < patches; i++) {
+    const wx = minX + (0.15 + rnd() * 0.7) * (maxX - minX), wy = minY + (0.15 + rnd() * 0.7) * (maxY - minY);
+    if (!cells.some(c => wx >= c.x && wx < c.x + 1 && wy >= c.y && wy < c.y + 1)) continue;
+    const P = proj(wx, wy);
+    const w = 6 + rnd() * 10, h = 3 + rnd() * 4;
+    ctx.fillStyle = 'rgba(120,90,55,.5)';
+    ctx.beginPath(); ctx.ellipse(P[0], P[1], w, h, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(90,65,40,.45)';
+    ctx.beginPath(); ctx.ellipse(P[0], P[1], w * 0.55, h * 0.55, 0, 0, Math.PI * 2); ctx.fill();
+  }
 }
 
 /* 隔断·廊桥：高耸拱桥从房间顶部横跨而过——两端桥墩立在墙根，
@@ -2391,43 +3716,116 @@ function drawHighlight(r) {
   const p = S.player;
   const A = proj(r.x, r.y), B = proj(r.x + 1, r.y),
         C = proj(r.x + 1, r.y + 1), D = proj(r.x, r.y + 1);
-  const adjacent = Math.abs(r.x - p.x) + Math.abs(r.y - p.y) === 1;
   const dist2 = Math.abs(r.x - p.x) + Math.abs(r.y - p.y) <= 2;
+  // 大房间：高亮口径与点击移动一致——组内格不算"相邻房间"；相邻判定扩到任意组格，
+  // 且相邻房间是合并组时整组染色（走进任何一格 = 进入整个大房间）
+  const pm0 = masterRoom(room(p.x, p.y));
+  const inGrp = masterRoom(r) === pm0;
+  const grp0 = pm0.area > 1 ? groupCells(pm0) : [room(p.x, p.y)];
+  const rm0 = masterRoom(r);
+  const grpR = rm0.area > 1 ? groupCells(rm0) : [r];
+  const adjGrp = !inGrp && grpR.some(gc => grp0.some(c => Math.abs(gc.x - c.x) + Math.abs(gc.y - c.y) === 1));
+  const adjOpen = adjGrp && grpR.some(gc => grp0.some(c => Math.abs(gc.x - c.x) + Math.abs(gc.y - c.y) === 1 && edgeOpen(c.x, c.y, gc.x, gc.y)));
   if (!S.over && S.pendingCell === 'strike' && dist2 && enemiesAt(r.x, r.y).length)
     poly([A, B, C, D], 'rgba(192,57,43,.22)');
-  else if (!S.over && adjacent && !r.collapsed && S.pendingEdge)
+  else if (!S.over && adjGrp && !r.collapsed && S.pendingEdge)
     poly([A, B, C, D], 'rgba(217,123,58,.28)');
-  else if (!S.over && adjacent && !r.collapsed && edgeOpen(p.x, p.y, r.x, r.y))
+  else if (!S.over && adjOpen && !r.collapsed)
     poly([A, B, C, D], 'rgba(90,140,200,.20)');
-  if (S.hover && S.hover.x === r.x && S.hover.y === r.y)
-    poly([A, B, C, D], 'rgba(255,255,255,.18)');
-  if (r.x === p.x && r.y === p.y)
-    poly([A, B, C, D], null, '#d9a441', 2.5);
+  if (S.hover && inMap(S.hover.x, S.hover.y)) {
+    const hm = masterRoom(room(S.hover.x, S.hover.y));
+    if (hm === masterRoom(r)) {
+      poly([A, B, C, D], 'rgba(255,255,255,.18)');   // 悬停大房间 = 整块高亮
+      // 整块外轮廓描边（主格统一描一次，单体房即全周描边）
+      if (r === hm) {
+        ctx.strokeStyle = 'rgba(255,250,235,.9)'; ctx.lineWidth = 2;
+        for (const c of groupCells(hm)) {
+          for (const [d, [dx, dy]] of Object.entries(DIRS)) {
+            const nx = c.x + dx, ny = c.y + dy;
+            if (inMap(nx, ny) && masterRoom(room(nx, ny)) === hm) continue;   // 组内边跳过
+            const P1 = d === 'n' ? proj(c.x, c.y) : d === 'e' ? proj(c.x + 1, c.y)
+                     : d === 's' ? proj(c.x, c.y + 1) : proj(c.x, c.y);
+            const P2 = d === 'n' ? proj(c.x + 1, c.y) : d === 'e' ? proj(c.x + 1, c.y + 1)
+                     : d === 's' ? proj(c.x + 1, c.y + 1) : proj(c.x, c.y + 1);
+            ctx.beginPath(); ctx.moveTo(P1[0], P1[1]); ctx.lineTo(P2[0], P2[1]); ctx.stroke();
+          }
+        }
+      }
+    }
+  }
+  if (r.x === p.x && r.y === p.y) {
+    const m = masterRoom(r);
+    if (m.area > 1) {
+      // 大房间：金线描合并组外轮廓（组内共享边不描，两格连成一个整体）
+      ctx.strokeStyle = '#d9a441'; ctx.lineWidth = 2.5;
+      for (const c of groupCells(m)) {
+        for (const [d, [dx, dy]] of Object.entries(DIRS)) {
+          const nx = c.x + dx, ny = c.y + dy;
+          if (inMap(nx, ny) && masterRoom(room(nx, ny)) === m) continue;   // 组内边跳过
+          const P1 = d === 'n' ? proj(c.x, c.y) : d === 'e' ? proj(c.x + 1, c.y)
+                   : d === 's' ? proj(c.x, c.y + 1) : proj(c.x, c.y);
+          const P2 = d === 'n' ? proj(c.x + 1, c.y) : d === 'e' ? proj(c.x + 1, c.y + 1)
+                   : d === 's' ? proj(c.x + 1, c.y + 1) : proj(c.x, c.y + 1);
+          ctx.beginPath(); ctx.moveTo(P1[0], P1[1]); ctx.lineTo(P2[0], P2[1]); ctx.stroke();
+        }
+      }
+    } else {
+      poly([A, B, C, D], null, '#d9a441', 2.5);
+    }
+  }
 }
 
 function drawContents(r, distP) {
-  if (r.collapsed || r.ruined) return;
+  if (r.collapsed) return;
   const p = S.player;
-  // 设施图标（实体模型，替代 emoji）
+  const m0 = masterRoom(r);
+  // 设施图标（实体模型，替代 emoji）；大房间由主格统一画在房间中心（横跨整房，整体感）
+  // 废墟房无地面设施，跳过图标段——但军队照常要画（废墟可通行、可驻军）
   const icons = [];
-  if (r.base) icons.push('base');
-  if (r.shop) icons.push('shop');
-  if (r.sealed) icons.push('sealed'); else if (r.resource) icons.push('chest');
-  if (r.crack) icons.push('crack');
-  if (r.portal) icons.push('portal');
-  if (r.tunnel) icons.push('tunnel');
-  if (S.retreat && S.retreat.x === r.x && S.retreat.y === r.y) icons.push('retreat');
-  if (r.deadEnd && !r.sealed && !r.base) icons.push('sign');
+  if (m0.area > 1) {
+    if (m0 === r) {
+      for (const c of groupCells(m0)) {
+        if (c.base) icons.push('base');
+        if (c.shop) icons.push('shop');
+        if (c.sealed) icons.push('sealed'); else if (c.resource) icons.push('chest');
+        if (c.crack) icons.push('crack');
+        if (c.portal) icons.push('portal');
+        if (c.tunnel) icons.push('tunnel');
+        if (S.retreat && S.retreat.x === c.x && S.retreat.y === c.y) icons.push('retreat');
+      }
+    }
+  } else {
+    if (r.base) icons.push('base');
+    if (r.shop) icons.push('shop');
+    if (r.sealed) icons.push('sealed'); else if (r.resource) icons.push('chest');
+    if (r.crack) icons.push('crack');
+    if (r.portal) icons.push('portal');
+    if (r.tunnel) icons.push('tunnel');
+    if (S.retreat && S.retreat.x === r.x && S.retreat.y === r.y) icons.push('retreat');
+  }
   if (icons.length) {
-    const M = proj(r.x + 0.5, r.y + 0.18);
+    const M = m0.area > 1
+      ? (() => { const sp = groupStandPoint(m0); return proj(sp.x, sp.y - 0.42); })()
+      : proj(r.x + 0.5, r.y + 0.18);
+    const isc = m0.area > 1 ? T / 62 * 1.3 : T / 62;
     icons.forEach((k, i) =>
-      drawIcon(M[0] + (i - (icons.length - 1) / 2) * T * 0.2, M[1] + 4, T / 62, k));
+      drawIcon(M[0] + (i - (icons.length - 1) / 2) * T * 0.24, M[1] + 4, isc, k));
     if (r.base && S.garrison > 0) {
       ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#a03024';
       ctx.fillText(String(S.garrison), M[0], M[1] + 18);
     }
   }
-  if (r.area > 1) {
+  if (m0.area > 1 && m0 === r) {
+    // 大房间标识：画在组内最北格的左上角（避开北墙遮挡与军团站位），⛶格数 + 主格坐标一枚标签
+    const northMost = groupCells(m0).reduce((a, b) => (b.y < a.y || (b.y === a.y && b.x < a.x) ? b : a));
+    const NA = proj(northMost.x, northMost.y);
+    ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'left';
+    const label = `⛶${m0.area} · ${m0.x},${m0.y}`;
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(245,234,208,.85)';   // 奶白描边衬底，压墙压地板都清晰
+    ctx.strokeText(label, NA[0] + 4, NA[1] + 17);
+    ctx.fillStyle = 'rgba(90,60,20,.85)';
+    ctx.fillText(label, NA[0] + 4, NA[1] + 17);
+  } else if (r.area > 1) {
     ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(90,60,20,.6)';
     const M2 = proj(r.x + 0.5, r.y + 0.06);
     ctx.fillText(`⛶${r.area}`, M2[0], M2[1] + 4);
@@ -2436,8 +3834,20 @@ function drawContents(r, distP) {
     const [tx, ty] = proj(r.x + 0.8, r.y + 0.72);
     drawCamp(tx, ty, T / 85);
   }
+  if (r.caltrop) {
+    const [tx, ty] = proj(r.x + 0.2, r.y + 0.72);
+    ctx.save(); ctx.translate(tx, ty); ctx.scale(T / 85, T / 85);
+    ctx.strokeStyle = '#7a5a34'; ctx.lineWidth = 2.6; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-7, 5); ctx.lineTo(7, -5); ctx.moveTo(7, 5); ctx.lineTo(-7, -5); ctx.moveTo(0, 6); ctx.lineTo(0, -7);
+    ctx.stroke();
+    ctx.restore();
+  }
+  const pm = masterRoom(room(p.x, p.y));
+  const psp = pm.area > 1 ? groupStandPoint(pm) : null;
   const groups = [];
-  if (r.x === p.x && r.y === p.y && armyTotal() > 0) {
+  // 大房间军团改由 drawMergedPlayerArmy 按立足点深度独立绘制（避免被南侧格地板盖住）
+  if (r === pm && (pm.area || 1) === 1 && armyTotal() > 0) {   // 废墟格 area=0，按单格房画
     const total = armyTotal(), MAX = 12;
     const kinds = [];
     for (const t of UNIT_TYPES) {
@@ -2448,7 +3858,7 @@ function drawContents(r, distP) {
   }
   for (const e of enemiesAt(r.x, r.y)) {
     // 白泽·先机：追兵全图可见（不受视野限制）
-    const visible = distP[idx(e.x, e.y)] <= CONFIG.VISION || r.base || e.guard || (isCmdr('bai') && !e.guard);
+    const visible = distP[idx(e.x, e.y)] <= CONFIG.VISION || r.base || e.guard || S.beaconDays > 0 || (isCmdr('bai') && !e.guard);
     if (!visible) continue;
     const n = Math.min(10, Math.max(1, Math.ceil(e.size / 3)));
     groups.push({ kinds: new Array(n).fill('enemy'), count: e.size, enemy: true, type: e.type, id: e.id });
@@ -2461,17 +3871,65 @@ function drawContents(r, distP) {
       ? anims.find(a => a.kind === 'walk-player')
       : anims.find(a => a.kind === 'walk-enemy' && a.id === grp.id);
     if (wa) [ox, oy] = walkOffset(wa);
+    // 玩家军团画在大房间立足点（单格房 = 格内编队点）
+    const bx0 = grp.player && psp ? psp.x - 0.24 : r.x + 0.26;
+    const by0 = grp.player && psp ? psp.y - 0.16 : r.y + 0.44;   // 编队南移，避免兵器尖越过北墙顶
     for (let i = 0; i < grp.kinds.length; i++) {
       const k = gi++;
       const col = k % 4, row = Math.floor(k / 4);
-      const [ax, ay] = proj(r.x + 0.26 + col * 0.16 + ox, r.y + 0.34 + row * 0.15 + oy);
+      const [ax, ay] = proj(bx0 + col * 0.16 + ox, by0 + row * 0.15 + oy);
       drawSoldier(ax, ay, T / 95, grp.kinds[i]);
     }
     const last = gi - 1;
-    const [lx, ly] = proj(r.x + 0.26 + (last % 4) * 0.16 + 0.12 + ox, r.y + 0.34 + Math.floor(last / 4) * 0.15 + oy);
+    const [lx, ly] = proj(bx0 + (last % 4) * 0.16 + 0.12 + ox, by0 + Math.floor(last / 4) * 0.15 + oy);
     ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left';
     ctx.fillStyle = grp.enemy ? '#a03024' : '#2c4f84';
     ctx.fillText(String(grp.count) + (grp.enemy && grp.type ? '·' + TYPE_CN[grp.type][0] : ''), lx, ly);
+  }
+  // 主帅立于阵前中央：最后绘制，保证同格有敌军时也不被盖住
+  if (S.commander && typeof drawCommander === 'function' && r === pm && (pm.area || 1) === 1 && armyTotal() > 0) {
+    let ox = 0, oy = 0;
+    const wa = anims.find(a => a.kind === 'walk-player');
+    if (wa) [ox, oy] = walkOffset(wa);
+    const [gx, gy] = psp
+      ? proj(psp.x + ox, psp.y + 0.42 + oy)
+      : proj(r.x + 0.5 + ox, r.y + 0.8 + oy);
+    drawCommander(gx, gy, T / 95 * 1.15, S.commander);
+  }
+}
+
+/* 大房间玩家军团：按立足点深度独立绘制（drawMidMap 以立足点 y 排序插入），
+ * 避免被南侧格地板盖住下半编队 */
+function drawMergedPlayerArmy(pm, psp) {
+  const p = S.player;
+  let ox = 0, oy = 0;
+  const wa = anims.find(a => a.kind === 'walk-player');
+  if (wa) [ox, oy] = walkOffset(wa);
+  const total = armyTotal(), MAX = 12;
+  const kinds = [];
+  for (const t of UNIT_TYPES) {
+    const n = total <= MAX ? p[t] : Math.round(MAX * p[t] / total);
+    for (let i = 0; i < n; i++) kinds.push(t);
+  }
+  // 编队锚点：不贴组内北墙根（贴墙会让士兵头顶/枪尖越过北墙顶缘，像墙被吃掉一块）
+  const northEdge = Math.min(...groupCells(pm).map(c => c.y));
+  const bx0 = psp.x - 0.24, by0 = Math.max(psp.y - 0.16, northEdge + 0.45);
+  kinds.forEach((k, i) => {
+    const col = i % 4, row = Math.floor(i / 4);
+    const [ax, ay] = proj(bx0 + col * 0.16 + ox, by0 + row * 0.15 + oy);
+    drawSoldier(ax, ay, T / 95, k);
+  });
+  const last = kinds.length - 1;
+  const [lx, ly] = proj(bx0 + (last % 4) * 0.16 + 0.12 + ox, by0 + Math.floor(last / 4) * 0.15 + oy);
+  ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left';
+  ctx.fillStyle = '#2c4f84';
+  ctx.fillText(String(total), lx, ly);
+  if (S.commander && typeof drawCommander === 'function') {
+    // 主帅锚点不越出大房间南缘（否则会骑到南墙/房间描边上）
+    const southEdge = Math.max(...groupCells(pm).map(c => c.y)) + 1;
+    const cy = Math.min(psp.y + 0.42, southEdge - 0.14);
+    const [gx, gy] = proj(psp.x + ox, cy + oy);
+    drawCommander(gx, gy, T / 95 * 1.15, S.commander);
   }
 }
 
@@ -2528,18 +3986,57 @@ function drawMidMap() {
     const midKey = (r.y + 0.5) * PROJ_DY * T;
     items.push({ key: floorKey, fn: () => drawFloor(r) });
     items.push({ key: floorKey + 0.001 * T, fn: () => drawHighlight(r) });
+    // 大房间整组腐烂：主格统一画"一整条跨房大裂缝"，插在最南成员格地板之后
+    {
+      const m = masterRoom(r);
+      if (m === r && m.area > 1 && roomTier(m.life) >= 1) {
+        const maxY = Math.max(...groupCells(m).map(c => c.y));
+        items.push({ key: (maxY + 0.01) * PROJ_DY * T, fn: () => drawGroupRot(m, roomTier(m.life)) });
+      }
+    }
     if (!r.edges.n) items.push({ key: floorKey + 0.02 * T, fn: () => {
+      // 组内边永不画墙（状态异常时 edges 可能被误关，墙会浮在连续地板上）
+      if (inMap(r.x, r.y - 1) && !room(r.x, r.y - 1).collapsed && masterRoom(room(r.x, r.y - 1)) === masterRoom(r)) return;
       const A = proj(r.x, r.y), B = proj(r.x + 1, r.y);
       const key = edgeKey(r.x, r.y, r.x, r.y - 1);
-      if (r.y > 0 && S.brokenEdges.has(key)) drawRubble(A, B, idx(r.x, r.y));
-      else drawWall3D(A, B, [PROJ_DX * T * WALL_T, PROJ_DY * T * WALL_T]);
+      if (anims.some(a2 => a2.holdEdge === key)) return;   // 升墙动画期间静态墙抑制（先走后墙）
+      if (r.y > 0 && S.brokenEdges.has(key)) { drawRubble(A, B, idx(r.x, r.y)); return; }
+      // 大房间同侧连续墙：由最西格统一画成整段（消除格界接缝），其余格跳过
+      const m = masterRoom(r);
+      if (m.area > 1) {
+        if (inMap(r.x - 1, r.y) && masterRoom(room(r.x - 1, r.y)) === m && !room(r.x - 1, r.y).edges.n) return;
+        let len = 1;
+        while (inMap(r.x + len, r.y) && masterRoom(room(r.x + len, r.y)) === m && !room(r.x + len, r.y).edges.n) len++;
+        drawWall3D(A, proj(r.x + len, r.y), [PROJ_DX * T * WALL_T, PROJ_DY * T * WALL_T]);
+        return;
+      }
+      drawWall3D(A, B, [PROJ_DX * T * WALL_T, PROJ_DY * T * WALL_T]);
     } });
-    if (!r.edges.w) items.push({ key: midKey - 0.02 * T, fn: () => {
-      const A = proj(r.x, r.y), B = proj(r.x, r.y + 1);
-      const key = edgeKey(r.x, r.y, r.x - 1, r.y);
-      if (r.x > 0 && S.brokenEdges.has(key)) drawRubble(A, B, idx(r.x, r.y) + 3);
-      else drawWall3D(A, B, [WALL_T * T, 0]);
-    } });
+    if (!r.edges.w) {
+      // 整段长度在入队时预计算：key 以段落最南格排序——整段墙必须画在组内所有格地板之后，
+      // 否则竖向合并房南段墙面会被后画的南侧格地板盖住（左/右边界尤其明显）
+      const mw = masterRoom(r);
+      let wLen = 1, wFirst = true;
+      if (mw.area > 1) {
+        if (inMap(r.x, r.y - 1) && masterRoom(room(r.x, r.y - 1)) === mw && !room(r.x, r.y - 1).edges.w) wFirst = false;
+        else while (inMap(r.x, r.y + wLen) && masterRoom(room(r.x, r.y + wLen)) === mw && !room(r.x, r.y + wLen).edges.w) wLen++;
+      }
+      items.push({ key: (r.y + wLen - 0.5) * PROJ_DY * T - 0.02 * T, fn: () => {
+        // 组内边永不画墙（同北墙守卫）
+        if (inMap(r.x - 1, r.y) && !room(r.x - 1, r.y).collapsed && masterRoom(room(r.x - 1, r.y)) === masterRoom(r)) return;
+        const A = proj(r.x, r.y), B = proj(r.x, r.y + 1);
+        const key = edgeKey(r.x, r.y, r.x - 1, r.y);
+        if (anims.some(a2 => a2.holdEdge === key)) return;   // 升墙动画期间静态墙抑制（先走后墙）
+        if (r.x > 0 && S.brokenEdges.has(key)) { drawRubble(A, B, idx(r.x, r.y) + 3); return; }
+        // 大房间同侧连续墙：由最北格统一画成整段，其余格跳过
+        if (mw.area > 1) {
+          if (!wFirst) return;
+          drawWall3D(A, proj(r.x, r.y + wLen), [WALL_T * T, 0]);
+          return;
+        }
+        drawWall3D(A, B, [WALL_T * T, 0]);
+      } });
+    }
     // 纱帘：从桥面垂到地面的分割面，画在内容物之前（衬在兵后，分割而不遮挡）
     if (r.partition) items.push({ key: midKey - 0.01 * T, fn: () => {
       const A = proj(r.x, r.y), B = proj(r.x + 1, r.y),
@@ -2558,12 +4055,43 @@ function drawMidMap() {
     } });
     if (r.y === CONFIG.H - 1 && !r.edges.s) items.push({ key: (r.y + 1) * PROJ_DY * T + 0.02 * T, fn: () => {
       const A = proj(r.x, r.y + 1), B = proj(r.x + 1, r.y + 1);
+      // 边界墙同样整段化（横向合并房）
+      const m = masterRoom(r);
+      if (m.area > 1) {
+        if (inMap(r.x - 1, r.y) && masterRoom(room(r.x - 1, r.y)) === m && !room(r.x - 1, r.y).edges.s) return;
+        let len = 1;
+        while (inMap(r.x + len, r.y) && masterRoom(room(r.x + len, r.y)) === m && !room(r.x + len, r.y).edges.s) len++;
+        drawWall3D(A, proj(r.x + len, r.y + 1), [-PROJ_DX * T * WALL_T, -PROJ_DY * T * WALL_T]);
+        return;
+      }
       drawWall3D(A, B, [-PROJ_DX * T * WALL_T, -PROJ_DY * T * WALL_T]);
     } });
-    if (r.x === CONFIG.W - 1 && !r.edges.e) items.push({ key: midKey + 0.03 * T, fn: () => {
-      const A = proj(r.x + 1, r.y), B = proj(r.x + 1, r.y + 1);
-      drawWall3D(A, B, [-WALL_T * T, 0]);
-    } });
+    if (r.x === CONFIG.W - 1 && !r.edges.e) {
+      // 同西墙：key 以段落最南格排序，防止南段被后画地板盖住
+      const me = masterRoom(r);
+      let eLen = 1, eFirst = true;
+      if (me.area > 1) {
+        if (inMap(r.x, r.y - 1) && masterRoom(room(r.x, r.y - 1)) === me && !room(r.x, r.y - 1).edges.e) eFirst = false;
+        else while (inMap(r.x, r.y + eLen) && masterRoom(room(r.x, r.y + eLen)) === me && !room(r.x, r.y + eLen).edges.e) eLen++;
+      }
+      items.push({ key: (r.y + eLen - 0.5) * PROJ_DY * T + 0.03 * T, fn: () => {
+        const A = proj(r.x + 1, r.y), B = proj(r.x + 1, r.y + 1);
+        if (me.area > 1) {
+          if (!eFirst) return;
+          drawWall3D(A, proj(r.x + 1, r.y + eLen), [-WALL_T * T, 0]);
+          return;
+        }
+        drawWall3D(A, B, [-WALL_T * T, 0]);
+      } });
+    }
+  }
+  // 大房间玩家军团：按立足点深度插入（避免被南侧格地板盖住下半编队）
+  {
+    const pm = masterRoom(room(p.x, p.y));
+    if (pm.area > 1 && armyTotal() > 0 && known(pm)) {
+      const psp = groupStandPoint(pm);
+      items.push({ key: (psp.y + 0.4) * PROJ_DY * T, fn: () => drawMergedPlayerArmy(pm, psp) });
+    }
   }
   items.sort((a, b) => a.key - b.key);
   for (const it of items) it.fn();
@@ -2583,9 +4111,12 @@ function drawMidMap() {
       : 'rgba(228,230,242,.62)');
   }
 
+  // 建造墙壁·分房流程覆盖层（徽标/条带/落墙点/两侧着色），迷雾之后 crisp 绘制
+  drawSplitFlow();
+
   // 可见房间的隔断廊桥：在迷雾之后 crisp 重画，拱顶探入身后雾区也保持清晰
   for (const r of S.rooms) {
-    if (!r.partition || r.collapsed || r.ruined) continue;
+    if (!r.partition || r.collapsed) continue;
     if (distP[idx(r.x, r.y)] > CONFIG.VISION) continue;
     const A = proj(r.x, r.y), B = proj(r.x + 1, r.y),
           C = proj(r.x + 1, r.y + 1), D = proj(r.x, r.y + 1);
@@ -2599,6 +4130,33 @@ function drawMidMap() {
     vg.addColorStop(0, 'rgba(228,230,242,0)');
     vg.addColorStop(1, 'rgba(228,230,242,.3)');
     ctx.fillStyle = vg; ctx.fillRect(0, 0, VW, VH);
+  }
+
+  // ★ 大本营狼烟：方位是公开情报（开局日志已通报坐标）——隔迷雾始终可见，
+  //   只给"在哪里"，不露驻军/房间细节；可见时由 drawContents 画实体，不重复
+  if (S.basePos && inMap(S.basePos.x, S.basePos.y)) {
+    const br = room(S.basePos.x, S.basePos.y);
+    if (!br.collapsed && distP[idx(br.x, br.y)] > CONFIG.VISION) {
+      const [bx, by] = proj(br.x + 0.5, br.y + 0.18);
+      ctx.save();
+      ctx.globalAlpha = 0.85;
+      drawIcon(bx, by - 2, T / 62, 'base');
+      ctx.restore();
+      // 狼烟：灰烟袅袅上升（随风微摆，循环动画）
+      const ph0 = nowMs() / 900;
+      ctx.fillStyle = 'rgba(120,112,105,.45)';
+      for (let i = 0; i < 3; i++) {
+        const ph = (ph0 + i * 0.7) % 2.1;
+        ctx.beginPath();
+        ctx.arc(bx + Math.sin(ph * 2.4 + i * 1.7) * 3 - ph * 2, by - 15 - ph * 9, 2 + ph * 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center';
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(240,230,215,.8)';
+      ctx.strokeText('大本营', bx, by + 16);
+      ctx.fillStyle = '#7a2a20';
+      ctx.fillText('大本营', bx, by + 16);
+    }
   }
 }
 
@@ -2626,7 +4184,14 @@ function drawMinimap() {
     const known = vis || S.explored.has(id);
     c.fillStyle = !known ? '#c6cbde' : vis ? '#f8eed6' : '#a89a80';
     c.fillRect(px(r.x) + 0.5, py(r.y) + 0.5, cs - 1, cs - 1);
-    if (!known) continue;
+    if (!known) {
+      // 天恩·藏宝图：资源房/商店提前在迷雾区标空心点（只给方位，不露细节）
+      if (S.skyChart && (r.resource || r.shop) && !r.collapsed) {
+        c.strokeStyle = r.shop ? 'rgba(201,106,42,.9)' : 'rgba(201,162,39,.9)'; c.lineWidth = 1.2;
+        c.beginPath(); c.arc(px(r.x + 0.5), py(r.y + 0.5), cs * 0.16, 0, Math.PI * 2); c.stroke();
+      }
+      continue;
+    }
     c.strokeStyle = 'rgba(110,90,60,.75)'; c.lineWidth = 1.5;
     c.beginPath();
     if (!r.edges.n) { c.moveTo(px(r.x), py(r.y)); c.lineTo(px(r.x + 1), py(r.y)); }
@@ -2638,17 +4203,29 @@ function drawMinimap() {
       c.fillStyle = color;
       c.beginPath(); c.arc(px(r.x + 0.5), py(r.y + 0.5), cs * 0.18, 0, Math.PI * 2); c.fill();
     };
+    const ring = () => {
+      c.strokeStyle = 'rgba(255,251,232,.85)'; c.lineWidth = 1;
+      c.beginPath(); c.arc(px(r.x + 0.5), py(r.y + 0.5), cs * 0.3, 0, Math.PI * 2); c.stroke();
+    };
     if (r.base) dot('#a03024');
     else if (r.shop) dot('#c96a2a');
     else if (r.portal) dot('#e8a33d');
-    else if (r.crack) dot('#3f6fb5');
-    else if (r.tunnel) dot('#4a3f5f');
+    else if (r.crack) { dot('#3f6fb5'); ring(); }      // 层间入口加白环：已探索就常显醒目
+    else if (r.tunnel) { dot('#4a3f5f'); ring(); }
     else if (r.resource) dot('#c9a227');
     if (S.retreat && S.retreat.x === r.x && S.retreat.y === r.y) dot('#6f97b0');
   }
+  // 大本营方位是公开情报：未探索也在小地图常显（外圈白环衬底，雾区里也醒目）
+  if (S.basePos) {
+    const bx = px(S.basePos.x + 0.5), by = py(S.basePos.y + 0.5);
+    c.fillStyle = '#a03024';
+    c.beginPath(); c.arc(bx, by, cs * 0.18, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = 'rgba(255,251,232,.9)'; c.lineWidth = 1.5;
+    c.beginPath(); c.arc(bx, by, cs * 0.3, 0, Math.PI * 2); c.stroke();
+  }
   // 可见敌军：红点（严格视野内才显示；白泽·先机：追兵全图标记）
   for (const e of S.enemies) {
-    if (distP[idx(e.x, e.y)] > CONFIG.VISION && !(isCmdr('bai') && !e.guard)) continue;
+    if (distP[idx(e.x, e.y)] > CONFIG.VISION && !(S.beaconDays > 0) && !(isCmdr('bai') && !e.guard)) continue;
     c.fillStyle = '#d03a2e';
     c.beginPath(); c.arc(px(e.x + 0.72), py(e.y + 0.72), Math.max(2, cs * 0.14), 0, Math.PI * 2); c.fill();
   }
@@ -2723,6 +4300,13 @@ function drawAbyssMinimap(el, c) {
     c.fillStyle = p.seen ? '#c2bcd6' : 'rgba(120,110,150,.55)';
     c.beginPath(); c.arc(x, y, 3.2, 0, Math.PI * 2); c.fill();
     if ((p.seen || isCmdr('bai')) && p.tribe > 0) { c.fillStyle = '#b03a2e'; c.beginPath(); c.arc(x + 4, y - 4, 2.2, 0, Math.PI * 2); c.fill(); }
+    if (L.rebels.some(r => r.plat === p.id)) {   // 叛军：左下暗红叉标
+      c.strokeStyle = '#ff5040'; c.lineWidth = 1.6;
+      c.beginPath();
+      c.moveTo(x - 6, y + 3); c.lineTo(x - 2, y + 7);
+      c.moveTo(x - 2, y + 3); c.lineTo(x - 6, y + 7);
+      c.stroke();
+    }
     if (p.seen && p.treasure) { c.fillStyle = '#d9a441'; c.beginPath(); c.arc(x - 4, y - 4, 2, 0, Math.PI * 2); c.fill(); }
     if (p.id === L.plat) {
       // 当前平台：亮芯 + 双圈
@@ -2736,12 +4320,25 @@ function drawAbyssMinimap(el, c) {
   }
 }
 
+// 高频事件（mousemove）置脏合并：每帧最多重绘一次，无 rAF 的环境（测试桩）立即绘制
+let drawQueued = false;
+function queueDraw() {
+  if (typeof requestAnimationFrame !== 'function') { drawMap(); return; }
+  if (drawQueued) return;
+  drawQueued = true;
+  requestAnimationFrame(() => { drawQueued = false; drawMap(); });
+}
+
 function drawMap() {
   drawMinimap();
   if (!ctx || !ctx.clearRect) return;
   ctx.clearRect(0, 0, VW, VH);
-  if (S.layer !== 'mid' && UI[S.layer] && UI[S.layer].draw) { UI[S.layer].draw(); return; }
-  drawMidMap();
+  if (S.layer !== 'mid' && UI[S.layer] && UI[S.layer].draw) UI[S.layer].draw();
+  else drawMidMap();
+  // 动画（含层间转场遮盖）随每次绘制生效——否则同步 render 会闪一帧无遮盖的地图
+  if (anims.length) drawAnims(nowMs());
+  // 教学指引画在独立透明层（guidec），由 scenarios.js 的 rAF 循环驱动，不占地图重绘
+  if (typeof drawGoalArrow === 'function') drawGoalArrow();   // 实战「当前目标」地图箭头
 }
 
 /* 屏幕坐标 → 中层房间（逆投影） */
@@ -2765,22 +4362,209 @@ function setupCanvas() {
     if (tick.unref) tick.unref();
   }
   if (!cv.addEventListener) return;
+  // 上/下层自由视口：拖拽平移（超过 5px 算拖拽，不算点击）、滚轮缩放、双击回中
+  let ucamDown = null, ucamDragged = false;
+  cv.addEventListener('mousedown', (e) => {
+    if (S.layer === 'mid' || S.over) return;
+    ucamDown = [e.offsetX, e.offsetY]; ucamDragged = false;
+  });
+  cv.addEventListener('mousemove', (e) => {
+    if (!ucamDown || S.layer === 'mid' || S.over) return;
+    const dx = e.offsetX - ucamDown[0], dy = e.offsetY - ucamDown[1];
+    if (!ucamDragged && Math.hypot(dx, dy) < 5) return;
+    ucamDragged = true;
+    UCAM.ox += dx; UCAM.oy += dy;
+    ucamDown = [e.offsetX, e.offsetY];
+    cv.style.cursor = 'grabbing';
+    drawMap();
+  });
+  cv.addEventListener('mouseup', () => {
+    ucamDown = null;
+    if (cv.style) cv.style.cursor = '';
+    setTimeout(() => { ucamDragged = false; }, 0);   // click 在 mouseup 后触发，先拦再放行
+  });
+  cv.addEventListener('dblclick', () => {
+    if (S.layer === 'mid' || S.over) return;
+    ucamReset(); drawMap();
+  });
+  cv.addEventListener('wheel', (e) => {
+    if (S.layer === 'mid' || S.over) return;
+    if (e.preventDefault) e.preventDefault();
+    const f = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    const nk = Math.min(2.2, Math.max(0.45, UCAM.k * f));
+    const f2 = nk / UCAM.k;
+    // 以光标为中心缩放
+    UCAM.ox = e.offsetX - (e.offsetX - UCAM.ox) * f2;
+    UCAM.oy = e.offsetY - (e.offsetY - UCAM.oy) * f2;
+    UCAM.k = nk;
+    drawMap();
+  }, { passive: false });
   cv.addEventListener('click', (e) => {
     if (S.over) return;
+    if (ucamDragged) return;   // 刚拖完地图，这击是平移不是选择
     if (S.layer !== 'mid' && UI[S.layer] && UI[S.layer].click) { UI[S.layer].click(e.offsetX, e.offsetY); return; }
     const cell = cellFromScreen(e.offsetX, e.offsetY);
+    if (S.layer === 'mid' && S.pendingCell === 'buildwall') { onBuildwallClick(e.offsetX, e.offsetY, cell); return; }
     if (cell) onCellClick(cell.x, cell.y);
   });
   cv.addEventListener('mousemove', (e) => {
-    if (S.layer !== 'mid') return;
-    const cell = cellFromScreen(e.offsetX, e.offsetY);
-    const changed = JSON.stringify(cell) !== JSON.stringify(S.hover);
-    if (changed) { S.hover = cell; drawMap(); }
+    // 下层移动平台选落点时：跟踪悬停位置，预览接驳（game.js 的 unproj 由 lower.js 提供）
+    if (S.layer === 'lower' && S.lower && typeof unproj === 'function'
+      && S.pendingCell === 'space-move' && S.spaceSel && S.spaceSel.plat !== null) {
+      S.lower.hoverPos = unproj(e.offsetX, e.offsetY);
+      queueDraw();
+      return;
+    }
+    // 下层交汇选通道时：跟踪悬停通道，预览交汇结果
+    if (S.layer === 'lower' && S.lower && typeof nearestEdge === 'function'
+      && S.pendingCell === 'space-cross') {
+      S.lower.hoverEdge = nearestEdge(e.offsetX, e.offsetY);
+      queueDraw();
+      return;
+    }
+    // 下层筑路选目标时：跟踪悬停平台，预览新通道与穿台补连
+    if (S.layer === 'lower' && S.lower && S.pendingCell === 'space-build') {
+      let best = null, bd = Infinity;
+      for (const q of S.lower.platforms) {
+        const [qx, qy] = proj(q.x, q.y);
+        const d = Math.hypot(e.offsetX - qx, e.offsetY - qy);
+        if (d < bd) { bd = d; best = q; }
+      }
+      const from = lowerPlat(S.lower.plat);
+      const hb = (best && bd < T * 0.6 && best.id !== S.lower.plat
+        && platDist(from, best) <= ABYSS.SPACE_RANGE
+        && !lowerConnected(S.lower.plat, best.id)) ? best.id : null;
+      if (hb !== S.lower.hoverBuild) { S.lower.hoverBuild = hb; queueDraw(); }
+      return;
+    }
+    if (S.layer === 'mid') {
+      const cell = cellFromScreen(e.offsetX, e.offsetY);
+      const changed = JSON.stringify(cell) !== JSON.stringify(S.hover);
+      if (changed) { S.hover = cell; drawMap(); }
+      if (S.over || S.pendingCell || S.pendingEdge || !cell || mapTipBlocked()) { mapTip(null); return; }
+      const lines = tipLinesMid(cell);
+      mapTip(lines.length ? lines.join('<br>') : null, e.clientX, e.clientY);
+      return;
+    }
+    // 上/下层：最近设施悬停提示（选择模式下不弹，免得挡预览）
+    if (S.over || S.pendingCell || mapTipBlocked()) { mapTip(null); return; }
+    if (S.layer === 'upper' && S.upper) {
+      let best = null, bd = Infinity;
+      for (const isl of S.upper.islands) {
+        const [cx2, cy2] = proj(isl.x, isl.y);
+        const d = Math.hypot(e.offsetX - cx2, e.offsetY - cy2) / (T * 0.55);
+        if (d < bd) { bd = d; best = isl; }
+      }
+      S.upper.hoverIsl = best && bd <= 1.3 ? best.id : null;
+      mapTip(best && bd <= 1.3 ? tipLinesUpper(best).join('<br>') : null, e.clientX, e.clientY);
+    } else if (S.layer === 'lower' && S.lower) {
+      let best = null, bd = Infinity;
+      for (const p of S.lower.platforms) {
+        const [cx2, cy2] = proj(p.x, p.y);
+        const d = Math.hypot(e.offsetX - cx2, e.offsetY - cy2) / (T * 0.5);
+        if (d < bd) { bd = d; best = p; }
+      }
+      S.lower.hoverPlat = best && bd <= 1.2 ? best.id : null;
+      mapTip(best && bd <= 1.2 ? tipLinesLower(best).join('<br>') : null, e.clientX, e.clientY);
+    }
   });
+}
+
+/* ---------------- 悬停提示（#map-tip） ----------------
+ * 地图图标越来越多，别让玩家猜——悬停显示图标功能说明。
+ * 三层共用一个小卡片，跟随光标、靠边自动翻转。 */
+/* 有模态卡（事件卡/教学卡/商店）打开时：悬停提示让位 */
+function mapTipBlocked() {
+  if (typeof document === 'undefined' || !document.getElementById) return false;
+  if (typeof scenWhyVisible !== 'undefined' && scenWhyVisible) return true;   // 作用卡（明白了）期间同样让位
+  if (document.getElementById('travel-event') || document.getElementById('scen-modal')) return true;
+  const sm = document.getElementById('shop-modal');
+  if (sm && sm.classList && !sm.classList.contains('hidden')) return true;
+  return false;
+}
+
+function mapTip(html, cx, cy) {
+  if (typeof document === 'undefined' || !document.body || !document.createElement) return;
+  let el = document.getElementById('map-tip');
+  if (!html) { if (el && el.remove) el.remove(); return; }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'map-tip';
+    document.body.appendChild(el);
+  }
+  if (el.innerHTML !== html) el.innerHTML = html;
+  const w = 235, h = el.offsetHeight || 90;
+  let x = cx + 16, y = cy + 12;
+  if (typeof window !== 'undefined' && window.innerWidth && x + w > window.innerWidth - 8) x = cx - w - 12;
+  if (typeof window !== 'undefined' && window.innerHeight && y + h > window.innerHeight - 8) y = cy - h - 10;
+  el.style.left = x + 'px'; el.style.top = y + 'px';
+}
+
+function tipLinesMid(cell) {
+  const r = room(cell.x, cell.y);
+  const distP = bfsDist(S.player.x, S.player.y);
+  const known = distP[idx(r.x, r.y)] <= CONFIG.VISION || S.explored.has(idx(r.x, r.y))
+    || r.collapsed;   // 坍塌/焦土地块不盖迷雾（画面直接可见），提示同等可见
+  if (!known) {
+    // 雾区房间：内容物不剧透（与地图渲染同一规则）；大本营方位属公开情报除外
+    return r.base ? [`<b>房间 (${r.x},${r.y})</b>`, `🏰 大本营：攻破即真结局（驻军 ${S.garrison}）`] : [];
+  }
+  const lines = [`<b>房间 (${r.x},${r.y})${masterRoom(r).area > 1 ? ` · 大房间⛶${masterRoom(r).area}` : ''}</b>`];
+  if (r.base) lines.push(`🏰 大本营：攻破即真结局（驻军 ${S.garrison}）`);
+  if (r.shop) lines.push('🏪 商店：木材购物 · 失落币汇兑（4 币 = 12 木）');
+  if (r.sealed) lines.push('🔒 密封宝藏房：破墙才能进入拿宝藏');
+  else if (r.resource) lines.push('💰 资源房：挖宝（2 AP）得木材/宝藏');
+  if (r.crack) lines.push(`🌀 ${r.crack} 级裂缝：上行携带 ${(r.crack + 1) * 20}% 兵力（失散喂下层），回中层免费`);
+  if (r.tunnel) lines.push(`🕳️ 暗黑甬道：进入下层（全局限 ${3 - S.tunnelsUsed} 次）`);
+  if (S.retreat && S.retreat.x === r.x && S.retreat.y === r.y) lines.push('🏳️ 撤退点：在此撤退，全身而退');
+  if (r.camp) lines.push('⛺ 营寨：追兵须先花一天破营；半径 5 格诱饵');
+  if (r.caltrop) lines.push('✖️ 拒马桩：挡下一支追兵一天（一次性）');
+  if (masterRoom(r).life > CONFIG.SAFE_LIFE)
+    lines.push(`🛡️ 安全房（生命 >${CONFIG.SAFE_LIFE}）：追兵徘徊不前；驻扎日耗递增，连续 ${CONFIG.SAFE_FREE_DAYS} 天后每日另收行动点税`);
+  if (r.partition) lines.push(`🌉 隔断廊桥：敌军无法${r.partition === 'h' ? '南北' : '东西'}向穿行`);
+  if (r.scorched) lines.push('🔥 焦土：永不重建、不可通行');
+  else if (r.collapsed) lines.push('💥 坍塌：不日将自行重建');
+  if (r.x === S.player.x && r.y === S.player.y) lines.push('🤴 你的军队在此');
+  for (const e of enemiesAt(r.x, r.y))
+    lines.push(`⚔️ 追兵（${TYPE_CN[e.type]} ×${e.size}）${e.guard ? ' · 守卫' : ''}`);
+  // 只有实质内容的房间才弹（设施图标/敌军/玩家/废墟焦土）——空房间不打扰
+  return lines.length > 1 ? lines : [];
+}
+
+function tipLinesUpper(isl) {
+  const U = S.upper;
+  const lines = [`<b>浮岛 #${isl.id}</b>`];
+  if (isl.type === 'dragoon') lines.push(`🐉 龙骑士岛：3 失落币/人（剩 ${isl.stock}）`);
+  if (isl.type === 'bomber') lines.push(`💣 投弹手岛：3 失落币/人（剩 ${isl.stock}）`);
+  if (isl.type === 'normal') lines.push(`⚔️ 普通岛：雇佣剑客/盾兵（2 失落币/人，各剩 ${isl.mercStock}）`);
+  if (isl.treasure) lines.push('💰 矿藏岛：挖掘（2 AP）得失落币 + 宝藏');
+  if (isl.boon) lines.push(`🎁 天恩·${skyBoon(isl.boon).name}：${skyBoon(isl.boon).desc}（领取一次性生效）`);
+  if (isl.crack) lines.push(`🌀 ${isl.crack} 级裂缝：回中层（免费全带）`);
+  if (isl.tunnel) lines.push('🕳️ 暗黑甬道：进入下层');
+  lines.push(isl.ferry === 'alive' ? '⛵ 摆渡人健在：可引渡' : '⚓ 摆渡人已死：岛锚定瘫痪');
+  for (const e of skyEnemiesAt(isl.id)) lines.push(`⚔️ 追兵（${TYPE_CN[e.type]} ×${e.size}）`);
+  if (isl.id === U.playerIsl) lines.push('🤴 你的军队在此');
+  return lines;
+}
+
+function tipLinesLower(p) {
+  const L = S.lower;
+  const lines = [`<b>平台 #${p.id}</b>`];
+  if (p.tribe > 0) lines.push(`👹 部落（${p.tribe}）：征服（2 AP）可得 ${p.reward} 部落兵`);
+  if (p.treasure) lines.push('💰 宝藏：挖掘（2 AP）');
+  if (p.wisp) lines.push(`🔥 游荡魂火 ×${p.wisp}：到达即收编`);
+  if (p.echo) lines.push('🪞 回声试炼台：战胜镜像（30 魂）→ 魂上限 +10、怨气 -10');
+  const rbs = L.rebels.filter(r => r.plat === p.id);
+  if (rbs.length) lines.push(`😈 叛军 ×${rbs.reduce((s2, r) => s2 + r.size, 0)}：每日壮大，战胜可招安（+50%）或镇压（怨气 -5）`);
+  if (!p.tribe && !p.treasure && !p.wisp && !p.echo && !rbs.length)
+    lines.push(p.rested ? '⬜ 空台（已休整过）' : '⬜ 空台：可休整（1 AP，怨气 -6）· 空间构筑材料');
+  if (p.id === L.plat) lines.push('🤴 怨魂军团在此');
+  return lines;
 }
 
 function onCellClick(x, y) {
   if (S.over) return;
+  if (typeof scenGateCell === 'function' && !scenGateCell(x, y)) return;   // 教学引导：只放行目标格
   const p = S.player;
   if (S.pendingCell === 'strike') {
     S.pendingCell = null;
@@ -2798,14 +4582,33 @@ function onCellClick(x, y) {
     const dist = Math.abs(x - p.x) + Math.abs(y - p.y);
     const t = room(x, y);
     if (dist > 2) { log('炸弹够不到那里（仅限 2 格以内）。', 'bad'); render(); return; }
-    if (t.base) { log('大本营有王国之子坐镇，炸弹无法奏效。', 'bad'); render(); return; }
-    if (t.collapsed || t.ruined) { log('那里已经是废墟了。', 'bad'); render(); return; }
+    if (t.base) {
+      // 围城流：炸弹炸不动城墙，但能消耗驻军——下限 30，总攻终究要人来打
+      if (S.garrison <= 30) { log('大本营守军已到强弩之末（30），再炸也炸不出更低的了——剩下的路要真刀真枪打进去。', 'bad'); render(); return; }
+      if (!spend(1)) { render(); return; }
+      S.bombs--;
+      const detBase = () => {
+        S.garrison = Math.max(30, S.garrison - 10);
+        pushFx(x + 0.5, y + 0.5, 'boom', '', 750);
+        log(`炸弹在大本营城头炸开：驻军 -10（现 ${S.garrison}）。围城消耗战的号角吹响了。`, 'good');
+        render();
+      };
+      if (typeof requestAnimationFrame === 'function') {
+        pushAnim({ kind: 'bomb', big: true, fx: p.x + 0.5, fy: p.y + 0.5, tx: x + 0.5, ty: y + 0.5,
+                   dur: 850, at: 0.82, onAt: detBase });
+        startAnims();
+      } else detBase();
+      render();
+      return;
+    }
+    if (t.scorched) { log('那里已是焦土，寸草不生。', 'bad'); render(); return; }
+    if (t.collapsed) { log('那里已是坍塌空地（不日将自行重建），不必浪费炸药。', 'bad'); render(); return; }
     if (!spend(1)) { render(); return; }
     S.bombs--;
     const detonate = () => {
       pushFx(x + 0.5, y + 0.5, 'boom', '', 750);
       if (x === p.x && y === p.y) log('你在自己脚下引爆炸弹——这是焦土之策！', 'bad');
-      collapseRoom(t, '（炸弹）');
+      scorchRoom(t, '（炸弹）');
       render();
     };
     if (typeof requestAnimationFrame === 'function') {
@@ -2817,13 +4620,17 @@ function onCellClick(x, y) {
     render();            // 先刷新行动点/库存等 UI，房间在落地瞬间坍塌
     return;
   }
-  const adjacent = Math.abs(x - p.x) + Math.abs(y - p.y) === 1;
+  const grp = playerGroup();
+  const inGrp = grp.some(c => c.x === x && c.y === y);
+  const adjacent = !inGrp && grp.some(c => Math.abs(x - c.x) + Math.abs(y - c.y) === 1);
   // 疾风 Lv3：免费移动可跨 2 格（缩地瞬移到已探索房间）
   const distC = Math.abs(x - p.x) + Math.abs(y - p.y);
   if (distC === 2 && isCmdr('bai') && S.skills.a >= 3 && S.freeMoves > 0
     && !room(x, y).collapsed && S.explored.has(idx(x, y))) {
     S.freeMoves--;
-    pushAnim({ kind: 'walk-player', fx: p.x, fy: p.y, x, y, dur: 450 });
+    const sp0 = groupStandPoint(masterRoom(room(p.x, p.y)));
+    const sp1 = groupStandPoint(masterRoom(room(x, y)));
+    pushAnim({ kind: 'walk-player', fx: sp0.x, fy: sp0.y, x: sp1.x, y: sp1.y, dur: 450 });
     startAnims();
     p.x = x; p.y = y; S.selected = room(x, y);
     log(`【疾风·缩地】缩地成寸，瞬移至 (${x},${y})。`, 'good');
@@ -2833,6 +4640,7 @@ function onCellClick(x, y) {
   }
   if (S.pendingEdge && adjacent) { applyEdgeAction(x, y); return; }
   if (adjacent) { moveTo(x, y); return; }
+  if (inGrp) { log('你们已在这个大房间里。'); render(); return; }
   S.selected = room(x, y);
   render();
 }
@@ -2847,31 +4655,32 @@ UI.mid = {
     ['recruit-sword', '招募剑客 (2)'], ['recruit-shield', '招募盾兵 (2)'],
     ['dig', '挖宝 (2)'],
     ['shop-open', '光顾商店 (0)'],
-    ['build-wall', '建造·墙 (1+5木)'],
+    ['build-wall', '建造墙壁 (1+5木)'],
     ['build-part-h', '建造·隔断·横 (1+5木)'], ['build-part-v', '建造·隔断·纵 (1+5木)'],
     ['break-wall', '破坏墙壁 (1)'], ['use-bomb', '使用炸弹 (1)'],
     ['strike', '远程打击 (1)'],
-    ['camp', '结营扎寨 (2)'],
+    ['camp', '结营扎寨 (1)'],
     ['disband', '遣散换点 (0)'],
-    ['use-crack', '进入裂缝 (1)'], ['use-portal', '使用传送阵 (1)'],
+    ['use-crack', '进入裂缝 (1)'],
     ['use-tunnel', '进入暗黑甬道 (1)'],
     ['retreat', '撤退 · 全身而退'],
   ],
   can(act) {
-    const p = S.player, r = room(p.x, p.y);
+    const p = S.player, r = room(p.x, p.y), grp = playerGroup();
     switch (act) {
-      case 'dig': return r.resource;
-      case 'shop-open': return !!r.shop;
+      case 'dig': return grp.some(c => c.resource);
+      case 'shop-open': return grp.some(c => c.shop);
       case 'shop-bomb': return r.shop && r.shopStock.bomb > 0 && S.wood >= 8;
       case 'shop-treasure': return r.shop && r.shopStock.treasure > 0 && S.wood >= 15;
-      case 'shop-skill': return r.shop && r.shopStock.skill > 0 && S.wood >= 20;
+      case 'shop-skill': return r.shop && S.wood >= 20 + 5 * (S.skillShopBought || 0);
       case 'retreat': return S.retreat && p.x === S.retreat.x && p.y === S.retreat.y;
-      case 'use-crack': return DEBUG_LAYERS || r.crack > 0;
-      case 'use-portal': return DEBUG_LAYERS || r.portal;
-      case 'use-tunnel': return (DEBUG_LAYERS || r.tunnel) && S.tunnelsUsed < 3;
+      case 'use-crack': return DEBUG_LAYERS || grp.some(c => c.crack > 0);
+      case 'use-tunnel': return (DEBUG_LAYERS || grp.some(c => c.tunnel)) && S.tunnelsUsed < 3;
       case 'build-part-h': case 'build-part-v':
-        return !r.partition && !r.collapsed && !r.ruined && !r.base;
+        return !r.partition && !r.collapsed && !r.base;
       case 'use-bomb': return S.bombs > 0;
+      // 遣散换点 = 超编急救阀：仅超编时可用（10 兵换 1 AP 账面必亏，不该当常规选项）
+      case 'disband': return armyTotal() > roomCap(masterRoom(r));
       case 'strike': return (p.dragoon > 0 || p.bomber > 0)
         && S.enemies.some(e => Math.abs(e.x - p.x) + Math.abs(e.y - p.y) <= 2);
       default: return true;
@@ -2884,43 +4693,55 @@ UI.mid = {
   },
   info() {
     const sel = S.selected || room(S.player.x, S.player.y);
+    const m = masterRoom(sel);   // 合并组信息按主房展示
     const tags = [];
     if (sel.base) tags.push('大本营');
-    if (sel.shop) tags.push(`🏪商店（炸弹 8木/宝藏 15木/技能点 20木）`);
+    if (sel.shop) tags.push(`🏪商店（木购：炸弹 8/宝藏 15/技能点 20；汇兑：4 失落币 = 12 木）`);
     if (sel.resource && !sel.sealed) tags.push('💰资源房');
     if (sel.sealed) tags.push('🔒密封宝藏房（破墙进入）');
-    if (sel.deadEnd) tags.push('📍死胡同（单向通路）');
     if (sel.shortcut) tags.push('⚡捷径邻接（破墙大幅缩短行军）');
     if (sel.camp) tags.push('营寨');
+    if (sel.caltrop) tags.push('拒马桩');
     if (sel.partition) tags.push(sel.partition === 'h' ? '隔断·横（挡敌军南北穿行）' : '隔断·纵（挡敌军东西穿行）');
-    if (sel.life > 100) tags.push('安全房');
-    if (sel.ruined) tags.push('🏚️废墟（永久融合通道，可通行，无容量）');
-    if (sel.area > 1) tags.push(`⛶ 大房间（${sel.area} 格，容量加成，适合会战）`);
-    if (sel.collapsed) tags.push(`空地（${sel.respawn} 天后重建）`);
-    if (!sel.collapsed && !sel.ruined && !sel.base && roomTier(sel.life) === 3)
+    if (m.life > CONFIG.SAFE_LIFE) tags.push('安全房');
+    if (m.area > 1) tags.push(`⛶ 大房间（${m.area} 格，容量加成，适合会战）`);
+    if (sel.collapsed && sel.scorched) tags.push('🔥焦土（永不重建，永不可通行）');
+    else if (sel.collapsed) tags.push(`空地（${sel.respawn} 天后重建）`);
+    if (!sel.collapsed && !sel.base && roomTier(m.life) === 3)
       tags.push('⚠️危房（低生命，可诱发坍塌/即将合并）');
     if (sel.crack) tags.push(`${sel.crack} 级裂缝`);
     if (sel.portal) tags.push('传送阵');
     if (sel.tunnel) tags.push('暗黑甬道');
     if (S.retreat && S.retreat.x === sel.x && S.retreat.y === sel.y) tags.push('撤退点');
-    const doors = Object.entries(sel.edges).filter(([, v]) => v).map(([k]) => ({ n: '北', e: '东', s: '南', w: '西' }[k])).join('、') || '无';
-    const doorCount = Object.values(sel.edges).filter(Boolean).length;
-    const areaTxt = (sel.collapsed || sel.ruined) ? '—' : TIER_NAME[roomTier(sel.life)];
+    // 门数：合并组统计全组外轮廓上的开口
+    const doorCells = m.area > 1 ? groupCells(m) : [sel];
+    const doorDirs = [];
+    for (const c of doorCells)
+      for (const [k, v] of Object.entries(c.edges))
+        if (v) doorDirs.push({ n: '北', e: '东', s: '南', w: '西' }[k]);
+    const doors = doorDirs.join('、') || '无';
+    const doorCount = doorDirs.length;
+    const areaTxt = sel.collapsed ? '—' : TIER_NAME[roomTier(m.life)];
     let hint = '';
     if (sel.sealed) hint = '<br><span style="color:#c9a227;">⚠ 密封房：必须从邻室破墙进入！内有宝藏。</span>';
-    else if (sel.deadEnd) hint = '<br><span style="color:#8a6a2f;">💡 死胡同：唯一进出口，利于防守但无退路。</span>';
     else if (sel.shortcut) hint = '<br><span style="color:#d9a441;">⚡ 捷径：相邻墙壁打破可大幅缩短行军。</span>';
     return `坐标 (${sel.x},${sel.y})　${tags.length ? tags.join(' · ') : '<span class="dim">普通房间</span>'}<br>` +
-      `生命力 <b>${sel.collapsed ? 0 : sel.life}</b> / ${CONFIG.LIFE_MAX}　状态 ${areaTxt}　容量 ${roomCap(sel)}　门数 ${doorCount}<br>` +
+      `生命力 <b>${sel.collapsed ? 0 : m.life}</b> / ${CONFIG.LIFE_MAX}　状态 ${areaTxt}　容量 ${roomCap(sel)}　门数 ${doorCount}<br>` +
       `门：${doors}${hint}`;
   },
 };
 
 /* ---------------- 中层商店弹窗（元气骑士风） ---------------- */
 const SHOP_ITEMS = [
-  { key: 'bomb', name: '炸弹', price: 8, desc: '掷向 2 格内任意房间：整房坍塌，房内敌军活埋' },
+  { key: 'bomb', name: '炸弹', price: 8, desc: '掷向 2 格内任意房间：整房化为焦土（永不重建、不可通行），房内敌军活埋' },
   { key: 'treasure', name: '神秘宝藏', price: 15, desc: '商人也不知底细的货色——随机获得一件宝藏' },
   { key: 'skill', name: '兵法心得', price: 20, desc: '一卷行军纪要：统帅技能点 +1' },
+  { key: 'promote', name: '点将令', price: 15, desc: '点拔 10 名同兵种（取人数最多者）为精锐：战力 ×1.4，不占容量' },
+  { key: 'torch', name: '火把·侦察', price: 6, desc: '照亮四周：以你为中心半径 2 格的迷雾立刻散去' },
+  { key: 'march', name: '急行军令', price: 8, desc: '今日余下 2 次移动不耗行动点——被追兵咬住时的救命索' },
+  { key: 'caltrop', name: '拒马桩', price: 5, desc: '立在你所在的房间：下一支进犯的追兵被挡下一天（一次性）' },
+  { key: 'woodpack', name: '木料包', price: 4, cur: 'gold', unlim: true, desc: '汇兑：4 失落币换 12 木材——上层挣的钱，中层也能花' },
+  { key: 'sellwood', name: '木料收购', price: 12, gain: 'gold', unlim: true, desc: '收购：12 木材换 3 失落币——囤木的出路（商人赚差价）' },
 ];
 function drawShopItemIcon(cvEl, key) {
   const c = cvEl.getContext('2d');
@@ -2946,6 +4767,63 @@ function drawShopItemIcon(cvEl, key) {
     c.fillStyle = '#c8924e'; c.fillRect(px - 13, py - 13, 26, 3);
     c.fillStyle = '#d9a441'; c.fillRect(px - 2.4, py - 13, 4.8, 19);
     c.fillStyle = '#8a6a20'; c.fillRect(px - 3.6, py - 5, 7.2, 5.4);
+  } else if (key === 'promote') {
+    // 点将令：鎏金虎符
+    c.save(); c.translate(px, py - 4);
+    c.fillStyle = '#c9a227';
+    c.beginPath(); c.moveTo(0, -14); c.lineTo(11, 0); c.lineTo(0, 14); c.lineTo(-11, 0); c.closePath(); c.fill();
+    c.strokeStyle = '#8a6a20'; c.lineWidth = 1.5; c.stroke();
+    c.fillStyle = '#8a6a20';
+    c.beginPath(); c.arc(0, 0, 4, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#c9a227';
+    c.beginPath(); c.arc(0, 0, 2, 0, Math.PI * 2); c.fill();
+    c.restore();
+  } else if (key === 'torch') {
+    // 火把
+    c.save(); c.translate(px, py - 2); c.rotate(0.35);
+    c.fillStyle = '#7a5a34'; c.fillRect(-2.5, -2, 5, 16);
+    c.fillStyle = '#e8722a';
+    c.beginPath(); c.moveTo(0, -18); c.quadraticCurveTo(8, -8, 4, -2); c.quadraticCurveTo(0, 2, -4, -2); c.quadraticCurveTo(-8, -8, 0, -18); c.fill();
+    c.fillStyle = '#ffd25e';
+    c.beginPath(); c.moveTo(0, -12); c.quadraticCurveTo(4, -6, 2, -2); c.quadraticCurveTo(0, 0, -2, -2); c.quadraticCurveTo(-4, -6, 0, -12); c.fill();
+    c.restore();
+  } else if (key === 'march') {
+    // 急行军令：令旗
+    c.save(); c.translate(px, py - 4);
+    c.strokeStyle = '#5a4a30'; c.lineWidth = 2.5;
+    c.beginPath(); c.moveTo(-8, 14); c.lineTo(-8, -14); c.stroke();
+    c.fillStyle = '#b03a2e';
+    c.beginPath(); c.moveTo(-8, -14); c.lineTo(10, -9); c.lineTo(-8, -4); c.closePath(); c.fill();
+    c.fillStyle = '#ffd25e'; c.beginPath(); c.arc(-8, -14, 2.4, 0, Math.PI * 2); c.fill();
+    c.restore();
+  } else if (key === 'caltrop') {
+    // 拒马桩：交叉木刺
+    c.save(); c.translate(px, py);
+    c.strokeStyle = '#7a5a34'; c.lineWidth = 3; c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(-12, 8); c.lineTo(12, -8); c.moveTo(12, 8); c.lineTo(-12, -8); c.moveTo(0, 10); c.lineTo(0, -10);
+    c.stroke();
+    c.restore();
+  } else if (key === 'woodpack') {
+    // 木料包：三根原木
+    c.save(); c.translate(px, py);
+    c.fillStyle = '#a8763a';
+    c.fillRect(-14, -4, 28, 6); c.fillRect(-12, -10, 24, 6); c.fillRect(-10, 2, 20, 6);
+    c.fillStyle = '#d9b078';
+    c.beginPath(); c.arc(-14, -1, 3, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.arc(-12, -7, 3, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.arc(-10, 5, 3, 0, Math.PI * 2); c.fill();
+    c.restore();
+  } else if (key === 'sellwood') {
+    // 木料收购：一摞失落币
+    c.save(); c.translate(px, py);
+    c.fillStyle = '#c9a227'; c.strokeStyle = '#8a6a20'; c.lineWidth = 1;
+    for (let i = 0; i < 3; i++) {
+      c.beginPath(); c.ellipse(0, 4 - i * 4.5, 10, 4.5, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+    }
+    c.fillStyle = '#f2d98f';
+    c.beginPath(); c.ellipse(0, 4 - 9, 7, 3, 0, 0, Math.PI * 2); c.fill();
+    c.restore();
   } else {
     // 兵法心得：展开的竹简
     c.save(); c.translate(px, py - 4); c.rotate(-0.12);
@@ -2972,7 +4850,7 @@ function openShop(r) {
     const saveCtx = ctx;   // drawIcon/drawFerryman 画到全局 ctx，临时换目标
     try {
       ctx = c;
-      drawIcon(85, 96, 5.5, 'shop');                       // 雨棚货摊
+      drawIcon(85, 90, 4.2, 'shop');                       // 柜台货摊（新图标更高，收一点防裁切）
       if (typeof drawFerryman === 'function') drawFerryman(152, 86, 2.6);  // 商人
       else drawSoldier(152, 86, 2.6, 'sword');
     } finally { ctx = saveCtx; }
@@ -2980,56 +4858,97 @@ function openShop(r) {
   const wrap = $('#shop-items');
   wrap.innerHTML = '';
   for (const it of SHOP_ITEMS) {
-    const stock = r.shopStock[it.key];
+    const isSkill = it.key === 'skill';
+    const stock = (isSkill || it.unlim) ? Infinity : r.shopStock[it.key];
+    const price = isSkill ? 20 + 5 * (S.skillShopBought || 0) : it.price;
     const card = document.createElement('div');
     card.className = 'shop-card' + (stock <= 0 ? ' soldout' : '');
     card.innerHTML =
-      `<span class="si-stock">库存 ${stock}</span>` +
+      `<span class="si-stock">${isSkill ? '不限量·越买越贵' : it.unlim ? '不限量' : `库存 ${stock}`}</span>` +
       `<canvas width="64" height="52"></canvas>` +
       `<div class="si-name">${it.name}</div>` +
       `<div class="si-desc">${it.desc}</div>` +
-      `<div class="si-price">🪵 ${it.price}</div><br>` +
+      `<div class="si-price">${it.cur === 'gold' ? '🪙' : '🪵'} ${price}${it.gain === 'gold' ? ' → 🪙 3' : ''}</div><br>` +
       `<button ${stock <= 0 ? 'disabled' : ''}>购 买</button>`;
     drawShopItemIcon(card.querySelector('canvas'), it.key);
     card.querySelector('button').addEventListener('click', () => buyShopItem(r, it, card));
     wrap.appendChild(card);
   }
-  $('#shop-wood').textContent = `持有木材：🪵 ${S.wood}`;
+  $('#shop-wood').textContent = `持有：🪵 ${S.wood}　🪙 ${S.gold}`;
   $('#btn-shop-close').onclick = () => { m.classList.add('hidden'); render(); };
   m.classList.remove('hidden');
 }
 function buyShopItem(r, it, card) {
-  if (r.shopStock[it.key] <= 0) return;
-  if (S.wood < it.price) {
-    log(`木材不足（${it.name} 需 ${it.price} 木）。`, 'bad');
+  const isSkill = it.key === 'skill';
+  const price = isSkill ? 20 + 5 * (S.skillShopBought || 0) : it.price;
+  if (!isSkill && !it.unlim && r.shopStock[it.key] <= 0) return;
+  if (it.cur === 'gold' ? S.gold < price : S.wood < price) {
+    log(it.cur === 'gold' ? `失落币不足（${it.name} 需 ${price}）。` : `木材不足（${it.name} 需 ${price} 木）。`, 'bad');
     card.classList.remove('denied'); void card.offsetWidth;   // 重触抖动
     card.classList.add('denied');
     return;
   }
-  S.wood -= it.price; r.shopStock[it.key]--;
+  if (it.key === 'promote') {   // 点将令：需至少 10 名可晋升的同兵种士兵
+    const t = UNIT_TYPES.reduce((a, b) =>
+      (S.player[a] - (S.player.elite[a] || 0)) >= (S.player[b] - (S.player.elite[b] || 0)) ? a : b);
+    if (S.player[t] - (S.player.elite[t] || 0) < 10) {
+      log('点将令需要至少 10 名可晋升的同兵种士兵。', 'bad');
+      card.classList.remove('denied'); void card.offsetWidth;
+      card.classList.add('denied');
+      return;
+    }
+  }
+  if (it.cur === 'gold') S.gold -= price; else S.wood -= price;
+  if (isSkill) S.skillShopBought = (S.skillShopBought || 0) + 1;
+  else if (!it.unlim) r.shopStock[it.key]--;
   // 发货
-  if (it.key === 'bomb') S.bombs++;
+  if (it.key === 'woodpack') { S.wood += 12; log('汇兑木料包：木材 +12。', 'good'); }
+  else if (it.key === 'sellwood') { S.gold += 3; log(`木料收购：失落币 +3（现 ${S.gold}）。`, 'good'); }
+  else if (it.key === 'bomb') S.bombs++;
   else if (it.key === 'treasure') gainTreasure(TREASURE_POOL);
+  else if (it.key === 'promote') {
+    const t = UNIT_TYPES.reduce((a, b) =>
+      (S.player[a] - (S.player.elite[a] || 0)) >= (S.player[b] - (S.player.elite[b] || 0)) ? a : b);
+    S.player.elite[t] = (S.player.elite[t] || 0) + 10;
+    log(`点将令：10 名${UNIT_NAME[t]}晋升为精锐老兵（战力 ×1.4，伤亡按比例折损）。`, 'good');
+  } else if (it.key === 'torch') {
+    const d = bfsDist(S.player.x, S.player.y);
+    let n = 0;
+    for (const q of S.rooms)
+      if (d[idx(q.x, q.y)] <= 2 && !S.explored.has(idx(q.x, q.y))) { S.explored.add(idx(q.x, q.y)); n++; }
+    log(`火把举起，迷雾退散：照亮了周围 ${n} 个房间。`, 'good');
+  } else if (it.key === 'march') {
+    S.freeMoves += 2;
+    log('急行军令：今日余下 2 次移动不耗行动点。', 'good');
+  } else if (it.key === 'caltrop') {
+    const pr = room(S.player.x, S.player.y);
+    pr.caltrop = true;
+    log(`拒马桩立在 (${pr.x},${pr.y})：下一支进犯的追兵将被挡下一天。`, 'good');
+  }
   else { S.skillPts++; log('兵法心得入手：统帅技能点 +1（可在军队面板分配）。', 'good'); }
-  log(`商店购入：${it.name} ×1（-${it.price} 木）。`, 'good');
-  // 购买动画：卡片弹跳+金光、价签飘字、地图金币特效
+  log(`商店购入：${it.name} ×1（-${price} 木）${isSkill ? `，下一份 ${price + 5} 木` : ''}。`, 'good');
+  // 购买动画：卡片弹跳+金光、价签飘字、地图汇兑特效
   card.classList.remove('bought'); void card.offsetWidth;
   card.classList.add('bought');
   const fly = document.createElement('span');
   fly.className = 'shop-fly';
-  fly.textContent = `-🪵${it.price}`;
+  fly.textContent = `-🪵${price}`;
   card.appendChild(fly);
   setTimeout(() => fly.remove(), 950);
   const woodEl = $('#shop-wood');
-  woodEl.textContent = `持有木材：🪵 ${S.wood}`;
+  woodEl.textContent = `持有：🪵 ${S.wood}　🪙 ${S.gold}`;
   woodEl.classList.remove('pulse'); void woodEl.offsetWidth; woodEl.classList.add('pulse');
   const p = S.player;
   pushFx(p.x + 0.5, p.y + 0.5, 'coin', `-${it.price}木`);
-  // 库存刷新
-  card.querySelector('.si-stock').textContent = `库存 ${r.shopStock[it.key]}`;
-  if (r.shopStock[it.key] <= 0) {
-    card.classList.add('soldout');
-    card.querySelector('button').disabled = true;
+  // 库存刷新（不限量商品保持可购）
+  if (it.unlim) {
+    card.querySelector('.si-stock').textContent = '不限量';
+  } else {
+    card.querySelector('.si-stock').textContent = `库存 ${r.shopStock[it.key]}`;
+    if (r.shopStock[it.key] <= 0) {
+      card.classList.add('soldout');
+      card.querySelector('button').disabled = true;
+    }
   }
   render();
 }
@@ -3038,6 +4957,10 @@ function buildActionPanel() {
   const box = $('#actions');
   box.innerHTML = '';
   for (const [act, label] of UI[S.layer].buttons) {
+    // 远程打击：没有远程兵种（龙骑士/投弹手）时直接隐藏——不灰着吊胃口；
+    // 首次获得远程兵种会弹气泡指路（上层金岛/下层带回），面板随层切换重建
+    if (act === 'strike' && S.player.dragoon <= 0 && S.player.bomber <= 0
+        && !(typeof scenActive !== 'undefined' && scenActive && !scenActive.finished)) continue;   // 教学局例外：认知步要点它
     const b = document.createElement('button');
     b.dataset.act = act;
     b.textContent = label;
@@ -3047,19 +4970,75 @@ function buildActionPanel() {
 }
 
 /* ---------------- 面板渲染 ---------------- */
+/* 顶栏兵力动画：增减时数字滚动计数（480ms easeOut）+ 绿增红减弹跳脉冲，
+ * 让兵力变化在左上角"被看见"。rAF 缺失环境（测试桩）直接落定。 */
+let armyShown = null, armyAnimating = false;
+/* 右侧军队卡片数字动画：增减的兵种数字变色弹跳（绿增红减、渐隐回原色）。
+ * 卡片每次 render 整体重建，用快照对比定位变化的卡。 */
+let unitShown = null;
+function flashUnitChanges(box, counts) {
+  const cards = box && box.querySelectorAll ? box.querySelectorAll('.ucard') : [];
+  if (unitShown && unitShown.length === counts.length) {
+    for (let i = 0; i < Math.min(cards.length, counts.length); i++) {
+      if (counts[i] === unitShown[i]) continue;
+      const num = cards[i].querySelector('.u-num');
+      if (num && num.classList) {
+        num.classList.remove('num-up', 'num-down'); void num.offsetWidth;   // 重触
+        num.classList.add(counts[i] > unitShown[i] ? 'num-up' : 'num-down');
+      }
+    }
+  }
+  unitShown = counts.slice();
+}
+function setArmyText(el, num, prefix, suffix) {
+  const txt = `${prefix}${num}${suffix}`;
+  if (typeof requestAnimationFrame !== 'function' || armyShown === null) {
+    armyShown = num; el.textContent = txt; return;
+  }
+  if (armyAnimating) { armyShown = num; return; }        // 动画中只更新基准，落定后 render 会补新动画
+  if (armyShown === num) { el.textContent = txt; return; } // 数值未变：仅刷新容量等后缀
+  const from = armyShown;
+  armyShown = num;
+  el.classList.remove('army-up', 'army-down');
+  void el.offsetWidth;   // 重触 CSS 动画
+  el.classList.add(num > from ? 'army-up' : 'army-down');
+  armyAnimating = true;
+  const t0 = nowMs(), dur = 480;
+  const tick = () => {
+    const k = Math.min(1, (nowMs() - t0) / dur);
+    const e = 1 - (1 - k) * (1 - k);
+    el.textContent = `${prefix}${Math.round(from + (num - from) * e)}${suffix}`;
+    if (k < 1) requestAnimationFrame(tick);
+    else { armyAnimating = false; el.textContent = txt; el.classList.remove('army-up', 'army-down'); }
+  };
+  requestAnimationFrame(tick);
+}
+
 function render() {
   const p = S.player;
   if (document.body) document.body.dataset.layer = S.layer;   // 层主题（下层暗色 UI）
 
   // 天数：下层显示深渊天数（外界时间冻结中）
   $('#st-day').textContent = S.layer === 'lower' && S.lower
-    ? `深渊第 ${S.lower.day}/20 天`
+    ? `深渊第 ${S.lower.day}/${typeof ABYSS !== 'undefined' ? ABYSS.MAX_DAY : 12} 天`
     : `第 ${S.day} 天`;
   const layerEl = $('#st-layer');
   if (layerEl) layerEl.textContent = UI[S.layer].name;
-  $('#st-ap').textContent = '行动点 ' + '●'.repeat(S.ap) + '○'.repeat(Math.max(0, CONFIG.AP_PER_DAY - S.ap));
-  $('#st-wood').textContent = `木材 ${S.wood} · 炸弹 ${S.bombs} · 金币 ${S.gold}`;
-  $('#st-army').textContent = `兵力 ${armyTotal()}`;
+  $('#st-ap').textContent = `行动点 ${S.ap} ` + '●'.repeat(S.ap) + '○'.repeat(Math.max(0, CONFIG.AP_PER_DAY - S.ap));
+  $('#st-wood').textContent = `木材 ${S.wood} · 炸弹 ${S.bombs} · 失落币 ${S.gold}`;
+  const armyEl = $('#st-army');
+  if (S.layer === 'lower' && S.lower) {
+    armyEl.classList.remove('overcap');
+    setArmyText(armyEl, S.lower.army, '怨魂 ', ` · 部落兵 ${S.lower.conquered}`);
+  } else if (S.layer === 'mid') {
+    // 容量入顶栏：兵力/容量常驻可见，超编变红闪烁（生命限制兵力的核心反馈）
+    const capNow = roomCap(room(S.player.x, S.player.y));
+    armyEl.classList.toggle('overcap', armyTotal() > capNow);
+    setArmyText(armyEl, armyTotal(), '兵力 ', `/${capNow}`);
+  } else {
+    armyEl.classList.remove('overcap');
+    setArmyText(armyEl, armyTotal(), '兵力 ', '');
+  }
   const rageEl = $('#st-rage');
   if (rageEl) {
     if (S.layer === 'lower' && S.lower) { rageEl.classList.remove('hidden'); rageEl.textContent = `怨气 ${Math.round(S.lower.rage)}%`; }
@@ -3069,26 +5048,44 @@ function render() {
 
   drawMap();
 
-  // 军队卡片（元气骑士风：图标卡 + 角色定位）
-  const roles = { sword: '近战 · 克投弹', shield: '前排 · 克龙骑', dragoon: '远程单体 · 克剑客', bomber: '远程范围 · 克盾兵' };
-  const uLv = { sword: `攻 Lv.${p.atk.toFixed(1)}`, shield: `防 Lv.${p.def.toFixed(1)}`, dragoon: '', bomber: '' };
-  $('#army-info').innerHTML =
-    `<div class="unit-cards">` +
-    UNIT_TYPES.map(t =>
-      `<div class="ucard${p[t] === 0 ? ' empty' : ''}">` +
-      `<div class="u-ico">${unitSVG(t)}</div>` +
-      `<div class="u-name">${UNIT_NAME[t]}<b class="u-num">${p[t]}</b></div>` +
-      `<div class="u-role">${roles[t]}${uLv[t] ? ' · ' + uLv[t] : ''}</div>` +
-      `</div>`).join('') +
-    `</div>` +
-    `<div class="power-line">总战力 <b>${Math.round(playerPower())}</b>　` +
-    `<span class="dim">累计战死 ${S.deadTotal}（下层兵源）</span></div>`;
+  // 军队卡片（元气骑士风：图标卡 + 角色定位）；下层改为怨魂军团
+  if (S.layer === 'lower' && S.lower) {
+    const lw = S.lower;
+    const rageK = lw.rage >= 90 ? 1.5 : lw.rage >= 80 ? 1.35 : lw.rage >= 70 ? 1.2 : 1; // 与 soulBattle 一致
+    $('#army-info').innerHTML =
+      `<div class="unit-cards">` +
+      `<div class="ucard"><div class="u-ico">👻</div>` +
+      `<div class="u-name">深渊怨魂<b class="u-num">${lw.army}</b></div>` +
+      `<div class="u-role">唯一兵种 · 战力 = 数量 × ${ABYSS.SOUL_POWER}${rageK > 1 ? ` × 狂暴 ${rageK}` : ''}</div></div>` +
+      `<div class="ucard${lw.conquered === 0 ? ' empty' : ''}"><div class="u-ico">🏹</div>` +
+      `<div class="u-name">征服部落兵<b class="u-num">${lw.conquered}</b></div>` +
+      `<div class="u-role">返回地面时按比例转为四兵种</div></div>` +
+      `</div>` +
+      `<div class="power-line">怨魂战力 <b>${Math.round(lw.army * ABYSS.SOUL_POWER * rageK)}</b>　` +
+      `<span class="dim">怨气 ${Math.round(lw.rage)}%（≥70/80/90% 狂暴 ×1.2/×1.35/×1.5）</span></div>`;
+  } else {
+    const roles = { sword: '近战 · 克投弹', shield: '前排 · 克龙骑', dragoon: '远程单体 · 克剑客', bomber: '远程范围 · 克盾兵' };
+    const uLv = { sword: `攻 Lv.${p.atk.toFixed(1)}`, shield: `防 Lv.${p.def.toFixed(1)}`, dragoon: '', bomber: '' };
+    $('#army-info').innerHTML =
+      `<div class="unit-cards">` +
+      UNIT_TYPES.map(t =>
+        `<div class="ucard${p[t] === 0 ? ' empty' : ''}">` +
+        `<div class="u-ico">${unitSVG(t)}</div>` +
+        `<div class="u-name">${UNIT_NAME[t]}<b class="u-num">${p[t]}</b></div>` +
+        `<div class="u-role">${roles[t]}${uLv[t] ? ' · ' + uLv[t] : ''}</div>` +
+        (p.elite && p.elite[t] > 0 && p[t] > 0
+          ? `<div class="u-role" style="color:#a8742a;font-weight:bold">★精锐 ×${Math.min(p.elite[t], p[t])}</div>` : '') +
+        `</div>`).join('') +
+      `</div>` +
+      `<div class="power-line">总战力 <b>${Math.round(playerPower())}</b>　` +
+      `<span class="dim">累计战死 ${S.deadTotal}（下层兵源）</span></div>`;
+  }
 
   // 主帅面板：被动 + 两条专属技能线（每 4 天 1 点，点击 + 分配）
   if (S.commander) {
     const c = COMMANDERS[S.commander];
     const sk = S.skills;
-    $('#army-info').innerHTML +=
+    $('#army-info').insertAdjacentHTML('beforeend',
       `<div class="skill-block"><b>主帅 · ${c.name}（${c.title}）</b>` +
       `<div class="sk-desc dim" style="margin:2px 0 6px">${c.passive}</div>` +
       `<b>统帅技能</b>（可用点数 ${S.skillPts}）` +
@@ -3097,17 +5094,34 @@ function render() {
         `<span class="sk-pips">${'●'.repeat(sk[k])}${'○'.repeat(3 - sk[k])}</span>` +
         (S.skillPts > 0 && sk[k] < 3 ? `<button class="sk-add" onclick="assignSkill('${k}')">+</button>` : '<span></span>') +
         `<div class="sk-desc dim">${sk[k] > 0 ? c.lines[k].desc[sk[k] - 1] : c.lines[k].desc[0] + '（未习得）'}</div></div>`).join('') +
-      `</div>`;
+      `</div>`);
   }
+
+  // 兵种数字变化闪烁（放在所有 army-info 写入之后：技能面板插入会重建该处 DOM）
+  if (S.layer === 'lower' && S.lower) flashUnitChanges($('#army-info'), [S.lower.army, S.lower.conquered]);
+  else flashUnitChanges($('#army-info'), UNIT_TYPES.map(t => p[t]));
 
   $('#room-info').innerHTML = UI[S.layer].info();
 
   document.querySelectorAll('#actions button').forEach(b => {
     const act = b.dataset.act;
+    if (act === 'inject' && S.layer === 'lower' && S.lower)
+      b.textContent = `注怨入敌 (${ABYSS.INJECT_AP})·剩${ABYSS.INJECT_MAX - S.lower.injectUsed}`;
+    if (act === 'space' && S.layer === 'lower' && S.lower) {
+      const st = spaceTier(S.lower);
+      b.textContent = `波动·${st.name} (${st.ap})`;
+    }
+    if (S.layer === 'upper' && S.upper) {
+      const isl = skyIsl(S.upper.playerIsl);
+      if (act === 'expand' && isl.type !== 'normal') b.textContent = `扩充特异兵 (3币)·剩${isl.stock}`;
+      if ((act === 'hire-sword' || act === 'hire-shield') && isl.type === 'normal')
+        b.textContent = `${act === 'hire-sword' ? '雇佣剑客' : '雇佣盾兵'} (2币)·剩${isl.mercStock}`;
+    }
     b.disabled = S.over || !UI[S.layer].can(act);
     b.classList.toggle('armed',
       (act === 'build-wall' && S.pendingEdge === 'wall') ||
       (act === 'break-wall' && S.pendingEdge === 'break') ||
+      (act === 'build-wall' && S.pendingCell === 'buildwall') ||
       (act === 'use-bomb' && S.pendingCell === 'bomb') ||
       (act === 'strike' && S.pendingCell === 'strike') ||
       (act === 'space' && S.pendingCell && S.pendingCell.startsWith('space')));
@@ -3120,20 +5134,31 @@ function render() {
     hintEl.textContent = `选择 2 格以内的目标房间引爆炸弹（剩 ${S.bombs} 枚；房内敌军将被活埋，2 天后重建）。再点按钮取消`;
   } else if (S.pendingCell && S.pendingCell.startsWith('space')) {
     hintEl.textContent = {
-      'space-build': '空间构筑：点击 4 格内的目标平台（1 AP）。再点按钮取消',
-      'space-move': '移动平台：先点 4 格内的平台，再点固定圆内的新位置（2 AP）。再点按钮取消',
-      'space-cross': '延长交叉：依次点击两条不相交且不平行的通道（3 AP）。再点按钮取消',
+      'space-build': '波动·筑路：点击 4 格内的目标平台（1 AP）。再点按钮取消',
+      'space-move': `波动·徙台：先点 4 格内的平台（可选自己），再点固定圆内的新位置；靠近不相连平台自动接驳，拉太长会绷断（2 AP${S.lower ? `，本趟剩 ${ABYSS.MOVE_MAX - S.lower.moveUsed} 次` : ''}）。再点按钮取消`,
+      'space-cross': '波动·交汇：依次点击两条通道，相交则生成十字平台，否则自动搭桥（3 AP）。再点按钮取消',
     }[S.pendingCell];
+  } else if (S.pendingCell === 'buildwall') {
+    const F = S.splitFlow;
+    hintEl.textContent = !F
+      ? '建造墙壁：点金色虚线门洞 = 封门；点房内红色虚线接缝 = 分房（军团在缝上则先选边进驻）。再点按钮取消'
+      : '分房：点击你要进入的一侧（军团先走过去，走到后墙才升起）。再点按钮取消';
   } else if (S.pendingEdge === 'break') {
-    const cr = room(S.player.x, S.player.y);
+    const cr = masterRoom(room(S.player.x, S.player.y));
     const after = Math.max(0, cr.life - CONFIG.BREAK_LIFE);
-    hintEl.textContent = `破墙预览（1 行动点）：本房生命 -${CONFIG.BREAK_LIFE}（→「${TIER_NAME[roomTier(after)]}」），`
-      + `邻房 -${CONFIG.BREAK_LIFE / 2}，木材 +${CONFIG.BREAK_WOOD}。点相邻房间执行（再点按钮取消）`;
+    hintEl.textContent = `破墙预览（1 行动点）：两房融合为大房间，生命 -${CONFIG.BREAK_LIFE}（→「${TIER_NAME[roomTier(after)]}」），`
+      + `木材 +${CONFIG.BREAK_WOOD}。点相邻房间执行（再点按钮取消）`;
   } else {
     hintEl.textContent = '请点选一个相邻目标（再点按钮取消）';
   }
   hintEl.classList.toggle('hidden', !S.pendingEdge && !S.pendingCell);
-  $('#btn-endday').disabled = S.over;
+  const edBtn = $('#btn-endday');
+  edBtn.disabled = S.over;
+  // 超编确认待命：按钮变红，明示后果
+  const armed = !S.over && S.enddayArm && S.layer === 'mid'
+    && armyTotal() > roomCap(room(S.player.x, S.player.y));
+  edBtn.classList.toggle('armed', armed);
+  edBtn.textContent = armed ? '⚠ 超编驻扎 · 再点确认' : '结束这一天 ▸';
 
   const tl = $('#treasure-list');
   if (!S.treasures.length) tl.innerHTML = '<p class="dim">（暂无，去资源房/宝藏点挖掘）</p>';
@@ -3153,6 +5178,57 @@ function render() {
       grid.appendChild(div);
     });
   }
+
+  if (typeof tutorialCheck === 'function') tutorialCheck();   // 新手教程：状态/时间型触发
+}
+
+/* ---------------- 行囊（宝藏 + 资源一览） ----------------
+ * 底部宝藏栏只管"用"，行囊页管"看"：全部宝藏大图鉴 + 三层资源总览。 */
+function openInventory() {
+  if (typeof document === 'undefined' || !document.body || !document.createElement) return;
+  if (typeof mapTip === 'function') mapTip(null);
+  const old = document.getElementById('inv-modal');
+  if (old && old.remove) old.remove();
+  const m = document.createElement('div');
+  m.id = 'inv-modal';
+  // 资源一览（按层显示）
+  const res = [];
+  res.push(`🪵 木材 <b>${S.wood}</b>`, `💣 炸弹 <b>${S.bombs}</b>`, `🪙 失落币 <b>${S.gold}</b>`,
+    `📖 技能点 <b>${S.skillPts}</b>`);
+  if (S.layer === 'lower' && S.lower)
+    res.push(`👻 怨魂 <b>${S.lower.army}</b>`, `🏹 部落兵 <b>${S.lower.conquered}</b>`, `🔮 探索值 <b>${S.lower.explorePts}/3</b>`);
+  else
+    res.push(`⚔️ 兵力 <b>${armyTotal()}</b>（剑${S.player.sword} 盾${S.player.shield} 龙${S.player.dragoon} 投${S.player.bomber}）`);
+  const resHtml = res.map(r => `<span class="inv-res">${r}</span>`).join('');
+  // 宝藏卡片
+  const tHtml = S.treasures.length
+    ? S.treasures.map((t, i) => {
+        const passive = t.key === 'backtrack';
+        const qn = t.quality === 'purple' ? '紫' : t.quality === 'blue' ? '蓝' : '白';
+        // 格子图鉴：图标为主，稀有度色框；悬停看描述（title），可用件点击即用
+        return `<div class="inv-cell q-${t.quality}${passive ? ' passive' : ''}" ` +
+          `title="${t.name}（${qn}）：${t.desc}${passive ? '（被动）' : '（点击使用）'}" ` +
+          (passive ? '' : `data-i="${i}"`) + `>` +
+          `<div class="t-ico">${TREASURE_ICO[t.key] || '🎁'}</div>` +
+          `<div class="t-name">${t.name}</div>` +
+          (passive ? `<div class="t-tag">被动</div>` : `<div class="t-use">使用</div>`) +
+          `</div>`;
+      }).join('')
+    : '<p class="dim" style="width:100%">（暂无宝藏——中层资源房/上层矿藏岛/下层宝藏台可挖）</p>';
+  m.innerHTML = `<div id="inv-box"><h3>行囊</h3>` +
+    `<div class="inv-sec">资源</div><div class="inv-resrow">${resHtml}</div>` +
+    `<div class="inv-sec">宝藏（${S.treasures.length}）</div><div class="inv-grid">${tHtml}</div>` +
+    `<div id="scen-btns"><button id="inv-close">关闭</button></div></div>`;
+  document.body.appendChild(m);
+  m.querySelector('#inv-close').onclick = () => { m.remove(); render(); };
+  m.querySelectorAll('.inv-cell[data-i]').forEach(b => {
+    b.onclick = () => {
+      if (S.over) return;
+      useTreasure(+b.dataset.i);
+      m.remove();
+      openInventory();   // 用完刷新行囊
+    };
+  });
 }
 
 /* ---------------- 进入界面（三层主题背景 + 中英标题） ---------------- */
@@ -3280,8 +5356,11 @@ function showCommanderScreen() {
 function init() {
   genMap();
   spawnEnemies();
+  armyShown = null;   // 新开局：兵力动画基准重置
+  unitShown = null;
   setupCanvas();
   S.selected = room(S.spawn.x, S.spawn.y);
+  room(S.spawn.x, S.spawn.y).visited = true;   // 出生房不触发途中事件
   buildActionPanel();
   $('#btn-endday').addEventListener('click', endDay);
   const startBtn = $('#btn-start');
@@ -3321,8 +5400,10 @@ init();
  *    且远程兵种（龙骑士/投弹手/远程敌军）在狭窄战场战力 ×0.5。
  * 2. 房间状态：生命只影响容量/参战比例等数值与腐烂贴花（完好/磨损/破损/危房四档），
  *    不改变几何；合并时生命按面积加权平均。
- * 3. 合并=永久融合：废墟永不重建成为开放通道，吸收方格数+1、容量=60×生命%×格数
- *    （大房间适合大会战）；坍塌的空地块 2 天后重建（生命 60，恢复原墙型）。
+ * 3. 破墙=主动合并：两房融合为大房间（吸收方=玩家所在房），全组共用主房生命/容量
+ *    （75×生命%×格数，大房间适合大会战）；合并组内部造墙=分房（沿格界劈开，生命密度不变）。
+ *    生命过低被迫合并=永久废墟：被并方成为开放通道不再重建；
+ *    坍塌的空地块 2 天后重建（生命 60，恢复原墙型）。合并组损伤共担、整体坍塌。
  * 4. 中央隔断（横/纵）定向阻挡敌军穿行，我方不受影响。
  * 5. 裂缝按级别可带 20%/40%/60% 兵力，其余失散；传送阵带全部但有驻军。
  * 6. 重回本层敌军刷新 ×1.2^n（上限 ×1.44），被歼灭的追兵重新出生。
