@@ -1,10 +1,13 @@
 /* ---------------- 新手教程与帮助（事件驱动引导） ----------------
- * 每个触发点只出现一次（localStorage 记忆）；气泡 ≤2 行，画面压暗 + 金色高亮圈
- * （可锚定 UI 元素），点击继续，提示期间覆盖层拦截穿透点击。
- * 右上角「？」帮助页查阅全局规则 + 重置教程。
- * 首页可选关闭新手引导（lr_tut_enabled=0），帮助页重置会重新开启。
- * 触发方式：tutorialEvent(id) 由游戏代码在关键动作处显式调用；
- * tutorialCheck() 挂在 render() 末尾，处理时间/状态型触发（开局、第 22 天）。 */
+ * 新手教程 = 四章快速教程（scenarios.js 的 SCEN_QUICK，强制引导连播）；
+ * 原九课保留为完整训练场，可从战场手册自由选修；
+ * 本文件的气泡仅保留正片售后提醒：撤退点倒计时（第 22 天）、远程打击解锁，
+ * 每个触发点只出现一次（localStorage 记忆），画面压暗 + 金色高亮圈。
+ * 开场四句背景介绍已并入「开篇 · 三个世界」课时开头，不再独立播放。
+ * 首页可选关闭新手引导（lr_tut_enabled=0）。教学演练入口在帮助页（局内），
+ * 课程菜单里可随时回看/重练；重置只清空快速教程并立即重播。
+ * 触发方式：tutorialEvent(id) 由游戏代码在关键动作处显式调用（先转发给课时推进）；
+ * tutorialCheck() 挂在 render() 末尾，处理时间/状态型触发（第 22 天、远程解锁）。 */
 
 const TUT_KEY = 'lr_tut_v1';
 const TUT_ON_KEY = 'lr_tut_enabled';
@@ -22,54 +25,225 @@ function tutSetEnabled(on) {
   }
 }
 const TUT = {
-  start: [
-    { t: '你是出逃的太子，率残部退入中层「大地之殇」。目标二选一：撑到第 25 天从撤退点全身而退，或直取敌方大本营（驻军 90 起步、逐日增援）。' },
-    { t: '三层是一个环：中层是主场，养兵躲避、决战突围；上层雇特异兵种，下层把你战死的兵聚成军团带回地面——损失下沉，力量上浮。' },
-    { sel: '#st-ap', t: '每天只有 3 点行动点（●○）。移动、训练、招募、破墙样样都花——行动点是最贵的货币，花完就结束这一天。' },
-    { sel: '#mapc', t: '点击相邻发亮的房间移动。记住核心规则：房间生命 = 容量 = 兵力上限（顶栏「兵力/容量」）。房子越破，能住的兵越少。' },
-  ],
-  move: [
-    { sel: '#minimap', t: '追兵每天日终向你逼近一步（小地图红点）。别在一处恋战——走位就是最好的防御。' },
-  ],
-  train: [
-    { t: '训练提升全军攻/防，但磨损房间 -8 生命：房越破，训练效果越差、容量越低。休息 +6 能修补，但永远补不回训练的损耗。' },
-  ],
-  recruit: [
-    { t: '招募受容量限制（容量 = 75 × 生命% × 格数）。快住满了？破墙合并出大房间扩容——大房间是会战地形。' },
-  ],
-  cap: [
-    { t: '这房间住不下你的军队！遣散减员、破墙合并扩容，或者换大房间。超编硬住：每天压损房间 + 士兵逃散（计入战死）。' },
-  ],
-  break: [
-    { t: '破墙 = 融合：两房合一、容量大增，但也给追兵开了新路——朝哪破、何时破是核心决策。破墙 +10 木材（造墙的原料）。' },
-  ],
-  build: [
-    { t: '造墙两用：点房间边缘的金色虚线 = 封门挡追兵；点大房间内的红色虚线缝 = 一分为二（两侧各 -10 生命，伤筋动骨）。' },
-  ],
-  dig: [
-    { t: '挖到资源了！木材用来造墙、逛商店；炸弹能把整间房炸成永不可通行的焦土——房内敌军全部活埋（计入下层兵源）。' },
-  ],
-  shop: [
-    { t: '商店现货交易不耗行动点：炸弹/宝藏/技能点（长线），点将令（10 兵晋精锐），火把/急行/拒马（战术救急），还能与失落币双向汇兑（4 币 = 12 木，12 木 = 3 币）。' },
-  ],
-  caught: [
-    { t: '被追上了！克制环：刀盾→火油→长枪→游骑→刀盾，克制 ×1.5、被克 ×0.7。狭窄房间限制双方参战兵力，远程施展不开（×0.5）。' },
-  ],
-  upper: [
-    { t: '上层·天空浮岛——特异兵种（龙骑士/投弹手）的唯一来源，失落币三层通用：金岛 3 币/人，普通岛有佣兵。' },
-    { t: '引渡近程免费、远程 1~3 点；跃迁反冲会推远出发岛。红圈 = 追兵明日可达；摆渡人死了岛就锚定，谁也动不了。' },
-  ],
-  lower: [
-    { t: '下层·深渊回响——你在中层战死的兵聚成这里的怨魂军团，练强了带回地面就是翻盘资本。你面对的是自己的倒影。' },
-    { t: '怨气每日 +2 侵蚀：回地面时怨气越高，能带出的兵越少。向部落献宝议价或征服来获取兵源与补给。' },
-  ],
   retreat: [
-    { t: '三天后撤退点出现。不想硬拼大本营（驻军 90 起步、逐日增援）的话，现在就该规划退路、向安全区机动了。' },
+    { t: '撤退密道的位置已经标在地图上，将在第 25 天开放。不想硬拼大本营（驻军 75 起步、车队增援、150 封顶）的话，现在可按真实位置修路、扎营并向安全区机动。' },
+    { t: '密道开放后，踏入周围三格警报区会让追兵改向撤退点封堵。营寨可引开附近普通追兵并拖住一天；斥候与堵截队不受诱导。' },
   ],
   'strike-unlock': [
-    { t: '你有了远程兵种（龙骑士/投弹手）——「远程打击」已解锁：1 行动点打击 2 格内追兵，<b>不受还击</b>。远程兵种来自上层金岛招募，或下层部落兵带回（5:3:1:1 整编）。' },
+    { t: '你有了远程兵种（龙骑士/投弹手）——「远程打击」已解锁：1 行动点打击 2 格内追兵，<b>不受还击</b>。远程兵种来自上层金岛招募，或下层部落兵带回（5:3:1:1 整编）。攻城时他们还能压制城头弩手，大幅减少登城伤亡。' },
+  ],
+  'omen-sight': [
+    { t: '你可能先在视野外看见一簇<b>紫晶异彩</b>：它只说明附近有异常，不说明是宝物还是伏兵。靠近后才会确认「异象」。异象不是随机弹窗，而是你可以绕开的地图赌局：55% 出现<b>物资、溃兵或军图</b>，45% 是随天数成长的<b>精锐伏兵</b>。要不要踏进去，看你当前兵力。' },
+  ],
+  'scout-sight': [
+    { t: '注意那支小股灰影——<b>斥候</b>。它数量少、不交战，专事尾随报信：它距你 ≤2 格的次日，<b>全体追兵急行军</b>（每日多走一步）。受够了就回头拍死它——代价是你自己的一天。' },
+  ],
+  'blocker-sight': [
+    { t: '那支部队不动了——<b>堵截队</b>：逼近到 3 格后就地驻守，专卡要道。它不追你，但它占着路。可正面击破、破墙绕行或主动改道；营寨无法诱导它。' },
+  ],
+  'supply-sight': [
+    { t: `<b>补给车队</b>不会追你，它正把援军送往王城。每波最强、载货最多的一支会标成橙旗<b>重载车队</b>，并对应一个橙色<b>辎道关口</b>：亲自赶到关口花 1 建设点即可截断，并固定获得 ${CONFIG.SUPPLY_GATE_WOOD} 木材，但没有军需、炸弹或攻城槌。重载被截后，同批尚在途的普通车队停一夜；普通车仍须迎击，才算截获。` },
+  ],
+  'story-sight': [
+    { t: '地图上被<b>金色微光与小菱星</b>围住的人、物、舟具或魂影，就是旧国回声。地图不会直接写出它的身份；抵达后点击实体，或使用行动栏里的“查看”（0 消耗）。你的选择会改变资源、军队、王城或结局回响。' },
+  ],
+  'xbcamp': [
+    { t: '一座<b>弩手营</b>！全军每天可在任意弩手营征招一次：花 1 行动点 + 8 木，获得至多 3 名弩手，不消耗剑客。弩手被追兵撞上时战力 ×1.3；留守营寨后会把它变成<b>哨营</b>，每晚自动射击 2 格内一支敌军，破营前还会最后伏击。' },
+  ],
+  'base-sight': [
+    { t: '你发现敌方大本营了！四面金墙没有门。用攻城槌撞击同一面金墙<b>两次</b>，第二次就会打开破口；第一次留下的裂痕不会复原。炸弹、永久侧门、地脉突袭与劝降仍可绕过这一步。' },
   ],
 };
+
+/* ---------------- 战场 Tip：按层常驻速览 + 条件提醒 ----------------
+ * 面板先给当前层最必要的路线认知；条件 Tip 只解释“为什么此刻要留意”。
+ * 完整数值仍留在战场手册，不遮地图、不阻断操作，并与教程开关相互独立。 */
+const TIP_KEY = 'lr_tip_v2';
+const LAYER_TIPS = {
+  mid: ['中层 · 路线与攻城', [
+    '每天 3 AP + 1 建设点；建设点用于营寨、隔断和截重载车队。',
+    '普通追兵可用营寨拖住；斥候和堵截队要换路或处理。',
+    '攻城槌撞同一面金墙两次；炸弹、侧门、地脉可绕过它。',
+  ]],
+  upper: ['上层 · 云路与内应', [
+    `训练航距最多 +${SKY.TRAIN_RANGE_CAP} 格，封顶仍练攻防并加警戒；日结也推进地面。`,
+    '金岛雇龙骑、投弹；摆渡人决定引渡和安全港航线。',
+    `3 座安全港后可夺巡天台：关箭楼，或开永久侧门并削减最多 ${SKY.SIDE_GATE_GARRISON_LOSS} 驻军。`,
+  ]],
+  lower: ['下层 · 深渊远征', [
+    '首次踏足新平台免费；每趟最多 12 天，返回时地面会推进。',
+    '征服或议价换部落兵；怨气越高，能带回的兵越少。',
+    '空间构筑只花 AP：筑路 1、徙台 2、聚廊 3；聚廊永久免费。',
+    `地脉设施牺牲 ${earthSiegeCost('arrow')} 部落兵，王庭 ${earthSiegeCost('assault')}；本趟仅一次。`,
+  ]],
+};
+var TIPS = {
+  retreat: ['撤退密道已标定', '第 25 天开放。进入周围三格会引来封堵；普通追兵可被营寨拖住，斥候和堵截队不受诱导。'],
+  'strike-unlock': ['远程打击已解锁', '花 1 行动点攻击 2 格内追兵，且不受还击。龙骑和投弹也会在攻城时压制箭雨。'],
+  'omen-sight': ['异象是主动路线赌局', '紫晶异彩只说明附近有异常；靠近才确认异象，踏入后才揭晓收益或伏兵。它可以绕开，不是随机弹窗。'],
+  'scout-sight': ['斥候正在报信', '斥候距你 2 格内时，次日全体追兵多走一步。消灭它要花一天，也可以换路甩开。'],
+  'blocker-sight': ['堵截队占住要道', '堵截队逼近后会停在三格外卡住通路，而且不会受营寨诱导。可正面击破、破墙绕行或主动改变路线。'],
+  'supply-sight': ['补给车队正在进城', `重载车对应辎道关口，花 1 建设点可截断并固定获得 ${CONFIG.SUPPLY_GATE_WOOD} 木材（无军需）；重载被截后，同批尚在途的普通车停一夜，仍须迎击。`],
+  'supply-blockade': ['辎道已经截断', `重载增援不会进城，固定获得 ${CONFIG.SUPPLY_GATE_WOOD} 木材但没有军需；护卫转成追兵。同批尚在途的普通车停一夜，并未被截获。`],
+  'story-sight': ['金色菱星代表旧国回声', '金色微光中的人、物或魂影都是故事实体。抵达后点击它，或点行动栏“查看”；查看不耗行动点。'],
+  xbcamp: ['弩手营是营寨火力来源', '每天全军花 1 AP + 8 木可征招至多 3 名弩手。把弩手留在营寨，就会变成射程 2 格的哨营。'],
+  'xbcamp-sentry': ['发现弩手营：可建立远射哨营', '每天全军可征招一次弩手。留守营寨后，哨营每夜射击 2 格内一支敌军，破营前还会伏击。'],
+  'special-isles': ['金岛提供两种主动远程兵', '龙骑士狙击 2 格内最强敌军；投弹手轰炸目标房内全部敌军。两者都不受还击，也能压制箭雨。每场胜利后，投弹手还会轰炸同处尚未交战的敌军：每 2 名投弹手歼敌 1 人；被轰炸直接消灭的上层追兵没有交战赏金。'],
+  'tribe-0': ['獠牙兽人：高风险高回报', '这类部落战力更强，但征服后额外多给部落兵。先看战力预估，再决定征服、献宝议价或绕开。'],
+  'tribe-1': ['蛛群：数量与英魂回收', '蛛群规模更大；战斗伤亡会回收更多英魂，适合兵力充足时持续作战。'],
+  'tribe-2': ['石灵：更少的净损失', '石灵善守；战胜后会减免部分净损，适合想稳步收编部落兵时挑战。'],
+  'base-sight': () => ['王城实况', typeof baseSightReport === 'function'
+    ? baseSightReport()
+    : '驻军只接收成功抵达的补给车队。常规破墙需要攻城槌；侧门、地脉和劝降可改变进城方式。'],
+  'ram-found': ['攻城槌要撞两次', '对同一面金墙撞击两次才能打开破口；第一次留下的裂痕不会复原。'],
+  'supply-raid': ['车队已经被截断', '这批增援不会抵达王城；缴获归你，但失去辎重的残余护卫仍可能转成追兵。'],
+  camp: ['营寨保的是撤退路线', '营寨会吸引附近普通追兵并拖住一天；斥候和堵截队不会上当。把它建在退路上。'],
+  safehouse: ['整备据点开始运转', '生命高于 120 时激活：当天首次训练或招募少花 1 行动点，追兵当夜不能闯入。进入过据点，日结会扣维护生命。'],
+  upper: () => ['上层与地面共用日历', `训练、推岛和日结都会提高警戒，让追兵更强、引渡更远。训练额外航距最多 +${SKY.TRAIN_RANGE_CAP} 格，封顶仍正常提升攻防并增加警戒。上层日结同时推进地面追兵、补给和撤退日期，返回不重复补日。离开上层清零警戒，每道中层裂缝只能上行一次。`],
+  watchtower: () => ['远景发现·巡天台', `先建 3 座安全港，再击败 45 名守卫，可选择关闭箭楼，或打开一面永久侧门并削减最多 ${SKY.SIDE_GATE_GARRISON_LOSS} 名驻军（不低于驻军下限，不重复发奖）。侧门不免箭雨、不改变攻防倍率，仍需正规军夺城。信标会指示方向。`],
+  assimilate: ['安全港航线建立', '花 2 AP + 3 失落币招安摆渡人：安全港之间免费，敌军抵港会被拒载一夜。'],
+  'sky-alert': ['天空警戒升高', '本次上层停留越久，追兵越强、每夜能引渡越远。离开上层会清零；精确上限见战场手册。'],
+  lower: ['下层只受行动点与十二天限制', '首次踏足新平台不耗行动点。空间构筑随怨气变化：筑路 1、徙台 2、裂渊聚廊 3 AP。'],
+  'vein-rumor': ['深渊传闻·王城地脉', '怨气达到 70 后，王城地脉投影会显现。用裂渊聚廊连到它，可建立绕过金墙的突袭路线。'],
+  rage35: ['空间波动·筑路', '现在可花 1 行动点修一条永久通道。它便宜稳定，但敌我都能走；怨气到 50 后会变成徙台。'],
+  rage50: () => ['空间波动·徙台', `${S.lower && S.lower.rage < 50 ? '今夜后将转为“徙台”。' : '现在是“徙台”。'}花 2 行动点移动整座平台，军队、资源和污染会随台移动；近处接驳，过远旧路绷断。`],
+  rage60: ['叛军风险已出现', '怨气达到 60 后，每夜都有倒戈风险。新叛军先萌芽一夜，再占据平台；与它保持连通会额外推高怨气。'],
+  rage70: () => ['裂渊聚廊与王城地脉', `${S.lower && S.lower.rage < 70 ? '今夜后将转为“裂渊聚廊”，地脉也会显现。' : '现在可用“裂渊聚廊”，地脉也已显现。'}它能直连远台并永久免费，但盘踞叛军会沿连续聚廊一夜走两段。`],
+  'vein-linked': () => ['王城地脉已经接通', `聚廊已扎入地脉。高怨气时前往入口平台：箭楼或军械库各需 ${earthSiegeCost('arrow')} 名部落兵，王庭需 ${earthSiegeCost('assault')} 名；本趟仅一次，取消不占机会。`],
+  rebel: ['叛军路线已经公开', '虚线箭头是它下一夜的路线；多支叛军共路会合并显示。切断路线可让它停一夜，彻底隔离后会衰减；两跳内不能主动撤离。'],
+  'rebel-pollution': ['平台遭到污染', '污染平台不能休整，首次进入会增加 3 怨气。污染随徙台移动；叛军不再续染后的下一夜才会消退。'],
+  'earth-siege': () => ['地脉突袭条件已成', `站在已接通的地脉平台，怨气至少 70：设施牺牲 ${earthSiegeCost('arrow')} 名部落兵，王庭 ${earthSiegeCost('assault')} 名，确认后怨气 +5、本趟机会用尽；取消不扣资源。随行正规军参战，不是怨魂；绕过金墙、箭雨与敌军军械克制。兵不足时王庭灰显并显示缺口；设施均已处理则最低需 ${earthSiegeCost('assault')} 名。王庭失败终局，设施受挫扣除代价后残部撤回。`],
+};
+
+var tipSeen = {};
+try { tipSeen = JSON.parse((typeof localStorage !== 'undefined' ? localStorage.getItem(TIP_KEY) : null) || '{}'); } catch (e) { tipSeen = {}; }
+var tipQueue = [];
+var tipActive = null;
+var tipLayer = null;
+function tipSave() {
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(TIP_KEY, JSON.stringify(tipSeen)); } catch (e) {}
+}
+function tipEls() {
+  if (typeof document === 'undefined' || !document.body || !document.createElement) return null;
+  let el = document.getElementById('tip-panel');
+  if (!el) {
+    el = document.createElement('aside');
+    el.id = 'tip-panel';
+    el.classList.add('collapsed');
+    el.innerHTML = '<button class="tip-toggle" type="button" aria-expanded="false">'
+      + '<span class="tip-dot">✦</span><b>战场 Tip</b><span class="tip-layer"></span><span class="tip-fold">▾</span></button>'
+      + '<div class="tip-body"><div class="tip-cap"></div><div class="tip-title"></div><div class="tip-text"></div><div class="tip-progress"></div></div>';
+    el.querySelector('.tip-toggle').addEventListener('click', () => {
+      const opening = el.classList.contains('collapsed');
+      el.classList.toggle('collapsed', !opening);
+      el.querySelector('.tip-toggle').setAttribute('aria-expanded', String(opening));
+      if (!opening) { tipActive = null; tipQueue.length = 0; }
+    });
+    document.body.appendChild(el);
+  }
+  return el;
+}
+function tipSetContent(el, cap, title, lines) {
+  el.querySelector('.tip-layer').textContent = cap;
+  el.querySelector('.tip-cap').textContent = cap;
+  el.querySelector('.tip-title').textContent = title;
+  el.querySelector('.tip-text').textContent = lines.map(line => `• ${line}`).join('\n');
+  tipRefreshProgress(el);
+}
+function tipProgressLines() {
+  if (typeof S === 'undefined') return [];
+  if (S.layer === 'upper' && S.upper) {
+    const U = S.upper, ports = U.islands.filter(i => i.assimilated).length;
+    const watch = U.watchtowerId === null ? null : U.islands[U.watchtowerId];
+    if (!watch) return [];
+    if (watch.watchDefeated) return ['巡天台密约：已完成'];
+    return [`巡天台：安全港 ${ports}/3 · 守卫 45 · ${ports >= 3 ? '可夺取' : '先立不沉之誓'}`];
+  }
+  if (S.layer === 'lower' && S.lower) {
+    const L = S.lower;
+    if (L.underpassUsed) return ['王城地脉：本趟突袭已经完成'];
+    if (L.rage < 70) return [`王城地脉：怨气 ${Math.round(L.rage)}/70 后显现`];
+    if (!L.veinLinked) return ['王城地脉：投影已显现 · 用裂渊聚廊直接选它为终点'];
+    const minimumCost = earthSiegeMinimumCost(), assaultCost = earthSiegeCost('assault');
+    const readiness = L.conquered < minimumCost ? `当前目标还差 ${minimumCost - L.conquered} 名部落兵`
+      : L.conquered < assaultCost ? `设施可突袭，王庭还差 ${assaultCost - L.conquered} 人`
+      : '王庭突袭已就绪';
+    return [`地脉入口 #${L.veinNode} · 部落兵 ${L.conquered}（最低 ${minimumCost}） · ${L.veinNode === L.plat ? readiness : `前往入口平台；${readiness}`}`];
+  }
+  return [];
+}
+function tipRefreshProgress(el) {
+  if (!el) return;
+  const p = el.querySelector('.tip-progress');
+  if (!p) return;
+  const lines = tipProgressLines();
+  p.textContent = lines.join('\n');
+  p.classList.toggle('hidden', !lines.length);
+}
+/* 切层时更新对应速览；不替玩家展开面板。 */
+function tipLayerSync() {
+  if (typeof S === 'undefined' || !LAYER_TIPS[S.layer]) return;
+  const el = tipEls();
+  if (!el || tipLayer === S.layer) return;
+  tipLayer = S.layer;
+  tipActive = null;
+  tipQueue.length = 0;
+  const [title, lines] = LAYER_TIPS[S.layer];
+  const cap = (typeof UI !== 'undefined' && UI[S.layer]) ? UI[S.layer].name : title;
+  tipSetContent(el, cap, title, lines);
+  el.querySelector('.tip-toggle').setAttribute('aria-expanded', String(!el.classList.contains('collapsed')));
+}
+function tipShow(id) {
+  const src = TIPS[id], data = typeof src === 'function' ? src() : src, el = tipEls();
+  if (!data || !el) return;
+  tipActive = id;
+  const cap = (typeof S !== 'undefined' && typeof UI !== 'undefined' && UI[S.layer]) ? UI[S.layer].name : '条件提醒';
+  tipSetContent(el, cap, data[0], [data[1]]);
+  el.classList.remove('collapsed');
+  el.querySelector('.tip-toggle').setAttribute('aria-expanded', 'true');
+}
+function tipEvent(id, urgent) {
+  if (!TIPS || !TIPS[id] || tipSeen[id]) return;
+  if (typeof S === 'undefined' || S.over) return;
+  if (typeof scenActive !== 'undefined' && scenActive && !scenActive.finished) return;
+  tipSeen[id] = 1; tipSave();
+  if (tipActive && !urgent) { if (!tipQueue.includes(id)) tipQueue.push(id); return; }
+  if (urgent) tipQueue.length = 0;
+  tipShow(id);
+}
+function tipCheck() {
+  if (typeof S === 'undefined' || S.over || !S.commander) return;
+  tipLayerSync();
+  if (S.layer === 'mid') {
+    const r = typeof room === 'function' ? masterRoom(room(S.player.x, S.player.y)) : null;
+    if (r && typeof safeRoomActive === 'function' && safeRoomActive(r)) tipEvent('safehouse');
+    if (r && r.camp) tipEvent('camp');
+  } else if (S.layer === 'upper' && S.upper) {
+    if ((S.upper.alert || 0) > 0) tipEvent('sky-alert');
+    if (S.upper.islands.some(i => i.assimilated)) tipEvent('assimilate');
+  } else if (S.layer === 'lower' && S.lower) {
+    const L = S.lower;
+    const inLesson = typeof scenActive !== 'undefined' && scenActive && !scenActive.finished;
+    const forecast = typeof lowerRageForecast === 'function' ? lowerRageForecast(L) : null;
+    const nightRage = forecast ? forecast.nightRage : L.rage;
+    if (L.rage >= 70 || nightRage >= 70) {
+      if (!L.veinRevealShown && !inLesson && L.royalVein !== null) {
+        if (L.rage >= 70) {
+          L.veinRevealShown = true;
+          const vein = typeof lowerPlat === 'function' ? lowerPlat(L.royalVein) : null;
+          if (vein && typeof queueLandmarkFocus === 'function') queueLandmarkFocus('lower', vein.x, vein.y, 'royal-vein', 0, 2400);
+        }
+        tipEvent('rage70', L.rage >= 70);
+      } else tipEvent('rage70');
+    } else {
+      if (L.rage >= 35) tipEvent('rage35');
+      if (L.rage >= 50 || nightRage >= 50) tipEvent('rage50');
+      if (L.rage >= 60 || nightRage >= 60) tipEvent('rage60');
+    }
+    if (L.veinLinked && L.veinNode === L.plat && L.rage >= 70 && L.conquered >= earthSiegeMinimumCost() && !L.underpassUsed) tipEvent('earth-siege');
+  }
+  tipRefreshProgress(tipEls());
+}
 
 var tutSeen = {};
 try { tutSeen = JSON.parse((typeof localStorage !== 'undefined' ? localStorage.getItem(TUT_KEY) : null) || '{}'); } catch (e) { tutSeen = {}; }
@@ -150,7 +324,7 @@ function tutNext() {
   const els = tutEls();
   if (els) els.ov.classList.add('hidden');
   if (tutQueue.length) { tutActive = { id: tutQueue.shift(), step: 0 }; tutShow(); return; }
-  tutorialCheck();   // 气泡全部播完：立即检查后续触发（如第一天上手指引）
+  tutorialCheck();   // 气泡全部播完：立即检查后续触发
 }
 
 /* 顶栏「跳过教学」：课程中=标记全课完成直奔正片；正片中=本局不再弹气泡 */
@@ -162,10 +336,12 @@ function tutTopSkip() {
 
 /* 事件触发入口（游戏代码调用）。只出现一次；正在播放时排队。
  * 先转发给教学演练监听，再走教程逻辑（教学局内 tutEnabled=false 但场景仍收事件）。 */
-function tutorialEvent(id) {
+function tutorialEvent(id, urgent) {
   if (typeof scenarioOnEvent === 'function') scenarioOnEvent(id);
+  tipEvent(id, urgent);
+  if (TIPS && TIPS[id]) return;   // 已由非模态 Tip 解释，避免紧接着再弹同内容的遮罩气泡
   if (!tutEnabled) return;
-  // 强制引导（演练课/第一天上手指引）进行中：不做事后解释气泡
+  // 强制引导（演练课）进行中：不做事后解释气泡
   if (typeof scenActive !== 'undefined' && scenActive && !scenActive.finished) return;
   if (!TUT[id] || tutSeen[id]) return;
   if (typeof S !== 'undefined' && S.over) return;
@@ -177,60 +353,95 @@ function tutorialEvent(id) {
 /* 状态/时间型触发：挂在 render() 末尾 */
 function tutorialCheck() {
   if (typeof scenGuideDom === 'function') scenGuideDom();   // 教学引导的按钮高亮同步
-  if (typeof scenGoalTick === 'function') scenGoalTick();   // 实战「当前目标」面板
+  if (typeof scenGoalTick === 'function') scenGoalTick();   // 实战态势板
   if (typeof S === 'undefined' || S.over) return;
-  if (S.commander && S.day === 1 && S.layer === 'mid') tutorialEvent('start');
-  if (S.day === 22 && S.layer === 'mid') tutorialEvent('retreat');
+  tipCheck();
+  if ((S.retreatPlan || S.retreat) && S.layer === 'mid') tutorialEvent('retreat');
   // 首次拥有远程兵种：提示远程打击解锁（按钮此前是隐藏的）
   if (S.commander && (S.player.dragoon > 0 || S.player.bomber > 0)) tutorialEvent('strike-unlock');
 }
 
 function tutorialReset() {
   tutSeen = {}; tutSave();
+  // 默认新手教程 = 四章快速路线；完整训练场的选修记录不随之清空。
+  if (typeof SCEN !== 'undefined' && typeof scenDone !== 'undefined' && typeof scenSave === 'function') {
+    const list = typeof SCEN_QUICK !== 'undefined' ? SCEN_QUICK : SCEN;
+    for (const s of list) scenDone[s.id] = 0;
+    scenSave();
+  }
   tutSetEnabled(true);   // 重置即重新开启引导
-  if (typeof log === 'function') log('教程已重置：各引导提示将重新出现。', 'day');
+  if (typeof log === 'function') log('快速教程已重置：下次「开始突围」将从第一章重新开始。', 'day');
 }
 
 /* ---------------- 帮助页（按所在层过滤，只讲"怎么做"） ---------------- */
 function helpHtml() {
   const secs = [];
+  const account = typeof svApi !== 'undefined' ? svApi : null;
+  const retention = account && !account.offline && Number.isFinite(account.ttlDays)
+    ? `${account.desktop ? '本地存档' : '云存档'}保留 ${account.ttlDays} 天，按最近存档时间计算。`
+    : '存档保留期以登录后的主页显示为准。';
   secs.push(
-    `<h3>你要做什么</h3>
-<p>躲开追兵、把兵养多养强。两条活路：<b>撑到第 25 天</b>从撤退点全身而退；或者一鼓作气<b>打下大本营</b>提前获胜。</p>
-<h3>三层是一个环（主线）</h3>
-<p><b>中层是主场</b>：养兵、躲追兵、最终突围。<b>上层·天空之城</b>：失落币雇佣特异兵种（龙骑士/投弹手）。<b>下层·深渊</b>：你战死的兵聚成怨魂军团，练强了带回地面。<b>损失下沉，力量上浮</b>——减员不可怕，可怕的是原地不动。</p>
-<h3>行动点</h3>
-<p>每天 3 点，干什么都要花。当天花完了（或不想动了）就点「结束这一天」——注意：<b>你一休息，追兵就逼近一步</b>。</p>
+    `<h3>这一局怎样结束</h3>
+<p>完成一项即可：<b>第 25 天从撤退点离开</b>，或<b>夺回王城</b>。先留好撤离通路，再看当前资源适合怎样进城；计划随时可以换。</p>
+<h3>撤离与夺城</h3>
+<div class="help-plan">
+  <div class="help-plan-card"><b>撤退保全</b><span>第 25 天抵达撤退点。</span><em>兵力不足时的稳妥终局；营寨只争取脱身时间。</em></div>
+  <div class="help-plan-card"><b>工程破城</b><span>同一面金墙撞两次。</span><em>攻城槌开口；炸弹一发开口并削减驻军。</em></div>
+  <div class="help-plan-card"><b>巡天台内应</b><span>3 座安全港后夺巡天台。</span><em>关闭箭楼，或开永久侧门并削减最多 ${SKY.SIDE_GATE_GARRISON_LOSS} 驻军；侧门不免箭雨。</em></div>
+  <div class="help-plan-card"><b>地脉突袭</b><span>怨气 70、接通地脉；设施 ${earthSiegeCost('arrow')} / 王庭 ${earthSiegeCost('assault')} 名部落兵。</span><em>正规军绕过金墙，直接打王庭、箭楼或军械库；本趟一次。</em></div>
+  <div class="help-plan-card"><b>断粮劝降</b><span>截 ${CONFIG.SURRENDER_SUPPLY_NEED} 支车队含 1 支重载，实际断粮累计 ${CONFIG.SURRENDER_BLOCKADE_NIGHTS} 个世界夜，驻军 1–90（故事赦免时 1–100）。</span><em>当前须仍断粮；到货暂停但保留夜数，再截一车恢复。到中层城墙外花 1 AP，无固定日期。</em></div>
+</div>
+<p class="help-plan-note"><b>怎么选：</b>撤退与夺城是两个终局；后四项是不同的夺城入口。看见机会再投入，随时可以换路。</p>
+<h3>用小地图找机会</h3>
+<p>点战场态势里的机会卡，小地图会圈出目标。金色实线是已知通路，虚圈叉号表示尚不可达；上层只标直达航线。定位不会自动移动，也不保证沿途安全或行动点足够。</p>
+<h3>三层怎么互相供给</h3>
+<p><b>中层</b>养兵、躲追兵、最终突围。<b>上层</b>用失落币招特殊兵。<b>下层</b>把阵亡者转为怨魂，再带部落兵回到中层。</p>
+<h3>今天能做几件事</h3>
+<p>每天基础 <b>3 行动点</b>用于移动、战斗、破墙和征招；另有 <b>1 建设点</b>，用于营寨、隔断或截断重载车队。行动点通常不结转，玄璜「筹策」满级可结转 1 点；建设点不结转。结束当天后，追兵会推进。</p>
 <h3>兵种相克</h3>
-<p>刀盾 → 火油 → 长枪 → 游骑 → 刀盾，石头剪刀布。别单练一种兵：队伍里什么兵最多，对面专门克它。</p>`);
+<p>刀盾 → 火油 → 长枪 → 游骑 → 刀盾。别单练一种兵：队伍里什么兵最多，对面专门克它。</p>
+<p><b>弩手</b>不参与相克；被接战时战力 ×1.3。留在营寨可建立哨营，每晚射击 2 格内一支敌军。</p>`);
   if (S.layer === 'mid') secs.push(
-    `<h3>房子就是家（中层核心）</h3>
-<p>每间房都有生命，生命决定能住多少兵——看顶栏「兵力/容量」。<b>房子破了用休息修补；住不下了就破墙，把两间并成一间大房。</b></p>
-<h3>怎么变强</h3>
-<p><b>训练</b>让兵更能打（会磨损房子）、<b>招募</b>让兵更多（不能超容量）、<b>挖宝</b>拿木材和宝藏、<b>商店</b>花木材补短板。</p>
-<h3>被追上了怎么办</h3>
-<p>往小房间里钻——对面人多也施展不开，你还能占便宜。破墙跑路、扎营拖一天、隔断挡路，都是活命手段。</p>
-<h3>破墙与造墙</h3>
-<p>破墙 = 两房合一还能捡木材，但也会给追兵开路——朝哪边破想清楚。造墙可以<b>封门挡追兵</b>，或把大房间<b>隔成两小间</b>（伤房子，慎用）。</p>
-<h3>炸弹与休息</h3>
-<p>炸弹把一间房连人炸成<b>永久焦土</b>，谁也走不了、也修不了——地图永久少一块，想清楚再扔。房间生命耗尽就会<b>坍塌</b>：4 天后自动重建，但每塌一次重建生命 -15（下限 30），同一间房禁不起反复折腾——人在房里被埋就是兵败，别把一间房当永远的家。休息修房，但<b>修得没有耗得快</b>。</p>`);
+    `<h3>先保房子，再养军队</h3>
+<p>房间生命决定容量。住不下就破普通墙合房；房子受损就休息修补。训练会磨损房子：攻击提高剑客、龙骑、投弹手与弩手战力，防御只提高盾兵战力，不是全军减伤。招募受容量限制，挖宝不耗行动点。</p>
+<h3>追兵来了怎么办</h3>
+<p>小房间能限制大军。普通追兵可被营寨引开一天；<b>堵截队</b>会在 3 格外卡位且免疫诱导；<b>斥候</b>靠近后会让全体追兵次日急行。破墙、换路或正面处理，按局面选一种。</p>
+<h3>先看重要动静</h3>
+<p>视野外的营寨、哨营或隔断被破，蹂躏塌房与增援入境，都会出现在战场态势和小地图青色标记中。异象是可绕开的战斗赌局；金色菱星是抵达后可免费查看的故事实体。</p>
+<details class="help-more"><summary>展开攻城、补给与工事细则</summary>
+<p><b>攻城槌</b>来自资源房、商店或车队，最多带两具；每次撞金墙花 1 AP 和 1 耐久，第二次必开口。炸弹直接把一间房变为永久焦土。破口后每天可发动一次局部攻城；箭楼会造成登城箭雨，军械库会提供守军战力。</p>
+<p><b>营寨</b>花 1 建设点 + 4 木，只引走普通追兵。弩手留守可形成哨营，每晚射击 2 格内一支敌军。隔断花 1 建设点 + 5 木，只阻敌军；封门和分房各花 1 AP。</p>
+<p><b>补给</b>名义出发日为第 7、14、21、28 天；上一批车队仍在途中时延后，清空后每次只出发一批，不重叠也不丢批次。橙旗重载车队有同色辎道关口；赶到关口花 1 建设点可断供，并固定获得 ${CONFIG.SUPPLY_GATE_WOOD} 木材（没有军需、炸弹或攻城槌）。重载被截后，同批尚在途的普通车队下次地面行军时停一夜；车队不会自动被截获，已入城的不受影响。驻军只从成功入城的车队获得增援。</p>
+<p><b>断粮劝降</b>累计截断至少 ${CONFIG.SURRENDER_SUPPLY_NEED} 支车队（含 1 支重载）后取得封锁资格；实际断粮累计 ${CONFIG.SURRENDER_BLOCKADE_NIGHTS} 个地面世界夜、当前仍断粮、驻军为 1–90（故事赦免时 1–100）即可劝降，无固定日期。断粮每世界夜减最多 ${CONFIG.STARVE_LOSS} 驻军，最低 ${CONFIG.STARVE_FLOOR}；已低于下限不增兵，仍累计夜数，不会自动获胜。只有补给真正入城才暂停断粮与计夜，已赚夜数保留；边境出现车队不算入城，再截任意一支即可恢复。上层过夜只计一次；下层本地夜不计，真实返回时按外界流逝夜数结算。条件齐备后到中层城墙外花 1 AP 劝降，无需破墙。</p></details>`);
   if (S.layer === 'upper') secs.push(
-    `<h3>浮岛与摆渡人（上层核心）</h3>
-<p>岛与岛之间靠摆渡人引渡：近程免费，远了花行动点。<b>摆渡人死了岛就锚定瘫痪</b>（谁也走不了，2 天后重新培养；花 5 失落币雇佣可立即复活）——关键岛的摆渡人值得派兵保护。</p>
-<h3>怎么甩追兵</h3>
-<p>跳岛会把你出发的岛反冲推远；花 1 点还能请摆渡人<b>推别的岛</b>——把岛推远，追兵明天就够不着你（红圈 = 追兵明天能到的岛）。</p>
-<h3>失落币在这里最好用</h3>
-<p>金色岛买特异兵种（龙骑士、投弹手），普通岛买佣兵。失落币三层通用——带回中层可以在商店与木材双向汇兑。下层深渊不认钱，只认怨气。</p>`);
+    `<h3>引渡与警戒</h3>
+<p>近岛引渡免费，远岛消耗行动点。跳岛会推远出发岛；花 1 建设点可推别的岛，红圈表示追兵明夜能抵达的岛。</p>
+<p>训练、推岛和结束当天都会增加<b>警戒</b>，让追兵更强、引渡更远；离开上层就清零。每道中层裂缝只能上行一次。训练额外航距每次 +${SKY.TRAIN_RANGE_STEP} 格，最多累计 +${SKY.TRAIN_RANGE_CAP} 格；接近封顶时只增加剩余额度。封顶后训练仍正常提升攻防、警戒 +1，不再增加航距；其他免费远航奖励另计。</p>
+<p>上层与地面共用世界日历：每次日结，地面追兵、补给、断粮和撤退节点也推进一夜；返回地面不再补算停留天数。</p>
+<h3>安全港是长期投资</h3>
+<p>花 2 AP + 3 失落币招安摆渡人：安全港之间永久免费，敌军到港会被拒载一夜。建成 3 座后可挑战巡天台，选择关箭楼，或开永久侧门并一次性削减最多 ${SKY.SIDE_GATE_GARRISON_LOSS} 名驻军（不低于驻军下限；已低于下限不会增兵）。侧门是永久金墙破口，不免箭雨、不改变攻防倍率，仍需正规军战胜驻军。</p>
+<details class="help-more"><summary>展开摆渡人和雇佣细则</summary>
+<p>摆渡人被追兵猎杀后 2 天恢复；离岛灭口后锚定 3 天。花 3 失落币可立即雇佣接替者。金岛能雇龙骑士、投弹手，普通岛有佣兵；失落币也能带回中层兑换木材。</p></details>`);
   if (S.layer === 'lower') secs.push(
-    `<h3>深渊规则（下层核心）</h3>
-<p>这里最多待 12 天，出来时地面会过去更久。<b>你在中层战死的兵，会变成这里的怨魂</b>——自己的损失，自己要面对。</p>
-<h3>怨气：不高不低最好</h3>
-<p>怨气每天都在涨。太高了，回去时能带走的兵越少、自己人还会叛变；太低了怨魂会消散。<b>维持在中间段位最划算。</b></p>
-<h3>怎么在这里捞好处</h3>
-<p>打部落或者献宝议价，拿兵拿补给。空间波动可以改造地形：修路、挪平台、造新桥——<b>拉断通道也能挡住叛军</b>。</p>`);
+    `<h3>进入前：时间和兵力</h3>
+<p>每趟最多 12 天。地面流逝天数在入渊时确定，显示在顶栏，返回时才逐夜结算；深渊本地过夜不逐天推进地面。中、上层阵亡者会进入英魂池，入渊后成为怨魂。首次踏足新平台免费，每探索 5 座平台多 1 AP。</p>
+<h3>怨气决定空间手段</h3>
+<p>怨气每天上涨；低于 10 会损失 5% 怨魂，60 起会有叛变风险。<b>筑路</b>花 1 AP，永久但敌我共用；<b>徙台</b>花 2 AP，资源和污染随台；<b>裂渊聚廊</b>花 3 AP，每趟两次，直连远台后永久免费。</p>
+<h3>叛军是路线压力</h3>
+<p>虚线箭头显示下一夜路线。切断预告路线可让叛军停一夜；彻底隔离后会衰减。两跳内不能主动撤离。污染平台不能休整，首次进入会增加 3 怨气。</p>
+<details class="help-more"><summary>展开部落、降怨与地脉细则</summary>
+<p>征服或献宝议价能获得部落兵：獠牙兽人收益高，蛛群回收英魂多，石灵净损低。献宝时先查看并选择奉上的具体宝物，取消不消耗；空台休整和注怨入敌可降低怨气。</p>
+<p>怨气 70 后，裂渊聚廊可连接王城地脉。站在已接通的入口平台：箭楼或军械库各牺牲 ${earthSiegeCost('arrow')} 名部落兵，王庭牺牲 ${earthSiegeCost('assault')} 名；确认目标后怨气 +5（最高 100），由随行<b>正规军</b>作战，不是怨魂军团，绕过金墙、箭雨与敌军军械克制。至少 ${earthSiegeCost('arrow')} 名且尚有可用设施时可选择设施；不足 ${earthSiegeCost('assault')} 名的王庭选项灰显并说明缺口。设施均已处理后，最低门槛恢复为 ${earthSiegeCost('assault')} 名。</p>
+<p>突袭设施时战力 +25%；王庭总攻${CONFIG.EARTH_ASSAULT_BONUS > 0 ? `额外战力 +${Math.round(CONFIG.EARTH_ASSAULT_BONUS * 100)}%` : '没有额外战力加成'}。</p>
+<p>本趟只能一次，攻击设施也用掉机会；取消不扣兵、不加怨、不占机会。受挫不退代价：设施失败仅残部撤回，不触发护命；王庭失败直接终局，下层宝藏护命、金蝉与回溯都不保此战。</p>
+<p>征服和回声试炼会先显示战力与净损预估。战败时，白泽金蝉满级保留 10% 怨魂；否则自动消耗最低品质宝藏，重置初始怨魂；没有保险则本局结束。回溯在深渊只按普通宝藏护命，不另发动时空回溯。</p></details>`);
   secs.push(
     `<h3>操作速查</h3>
-<p>点相邻亮格 = 移动。破墙模式下点相邻暗格 = 破墙合并。造墙模式下点金色虚线 = 封门、点红色虚线缝 = 分房。右上角 <b>?</b> 随时回本页。</p>`);
+<p><b>键盘</b>：方向键 / WASD 移动，Space 结束当天；中层 Q 破墙、E 造墙；上、下层方向键选岛或平台，Enter 确认，Esc 取消。</p>
+<p><b>地图</b>：点相邻亮格移动。手机可用四向按钮或短滑；双击地图回正视角。右上角 <b>?</b> 随时回本页。</p>
+<h3>账号与存档</h3>
+<p>${retention}正常对局自动保存，教学和“离线进入”不保存。网页云档与 Windows 本地档独立。</p>
+<p>建议设置密码并保管恢复码。使用恢复码重开会清空该账号的存档和密码。</p>`);
   return secs.join('');
 }
 
@@ -242,14 +453,16 @@ function openHelp() {
     m.id = 'help-modal';
     m.className = 'hidden';
     m.innerHTML = '<div id="help-box"><h2 id="help-title">战场手册</h2><div id="help-body"></div>' +
-      '<div id="help-foot"><button id="btn-tut-reset">重置新手教程</button>' +
+      '<div id="help-foot"><button id="btn-scen-menu">教学演练</button>' +
       '<button id="btn-help-close">关闭</button></div></div>';
     document.body.appendChild(m);
     m.querySelector('#btn-help-close').addEventListener('click', () => m.classList.add('hidden'));
-    m.querySelector('#btn-tut-reset').addEventListener('click', () => {
-      tutorialReset();
+    // 教学演练入口（局内）：课程列表随时回看/重练，重置进度也在菜单里（重练会重新开局）
+    m.querySelector('#btn-scen-menu').addEventListener('click', () => {
+      // 课程菜单与演练都由独立蒙层承载；先收起手册，避免它留在教学背后，
+      // 让玩家误以为还需要手动点「关闭」才能开始上课。
       m.classList.add('hidden');
-      tutorialEvent('start');   // 立即重播开局引导
+      if (typeof scenMenu === 'function') scenMenu();
     });
   }
   // 每次打开都按当前所在层重新生成（只讲这层用得上的）
@@ -260,14 +473,22 @@ function openHelp() {
 }
 
 /* 首页「需要新手引导」开关：载入时回填选择，变更即持久化。
- * 用户主动勾选 = 明确想看重播：清空已见记录，引导从头再来。 */
+ * 用户主动勾选 = 明确想重播四章快速教程。 */
 if (typeof window !== 'undefined' && window.addEventListener) {
   window.addEventListener('load', () => {
     const chk = document.getElementById && document.getElementById('chk-tut');
     if (!chk) return;
     chk.checked = tutEnabled;
     chk.addEventListener('change', () => {
-      if (chk.checked) { tutSeen = {}; tutSave(); tutSetEnabled(true); }
+      if (chk.checked) {
+        tutSeen = {}; tutSave();
+        if (typeof SCEN !== 'undefined' && typeof scenDone !== 'undefined' && typeof scenSave === 'function') {
+          const list = typeof SCEN_QUICK !== 'undefined' ? SCEN_QUICK : SCEN;
+          for (const s of list) scenDone[s.id] = 0;
+          scenSave();
+        }
+        tutSetEnabled(true);
+      }
       else tutSetEnabled(false);
     });
   });
