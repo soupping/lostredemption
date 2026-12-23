@@ -1,0 +1,17 @@
+"InstallScript"
+{
+  "Run Process"
+  {
+    "WebView2 Evergreen Runtime"
+    {
+      "Process 1" "%INSTALLDIR%\\redist\\MicrosoftEdgeWebView2Setup.exe"
+      "Command 1" "/silent /install"
+      "HasRunKey" "HKEY_CURRENT_USER\\Software\\Valve\\Steam\\Apps\\<APPID>"
+      "AsCurrentUser" "1"
+      "Requirement_OS"
+      {
+        "Is64BitWindows" "1"
+      }
+    }
+  }
+}

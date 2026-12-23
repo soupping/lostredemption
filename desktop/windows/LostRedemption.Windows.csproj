@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>LostRedemption.Windows</RootNamespace>
+    <AssemblyName>LostRedemption</AssemblyName>
+    <Product>失落救赎</Product>
+    <Version>0.1.1</Version>
+    <ApplicationIcon>..\..\web\lost-redemption-mark-v3.ico</ApplicationIcon>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>false</PublishSingleFile>
+    <PublishTrimmed>false</PublishTrimmed>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4191.47" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\web\**\*" Exclude="..\..\web\.git\**\*">
+      <Link>web\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <Target Name="RemoveWebView2DocumentationFromPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <WebView2PublishDocumentation Include="$(PublishDir)Microsoft.Web.WebView2.Core.xml" />
+      <WebView2PublishDocumentation Include="$(PublishDir)Microsoft.Web.WebView2.WinForms.xml" />
+      <WebView2PublishDocumentation Include="$(PublishDir)Microsoft.Web.WebView2.Wpf.xml" />
+    </ItemGroup>
+    <Delete Files="@(WebView2PublishDocumentation)" />
+  </Target>
+</Project>
