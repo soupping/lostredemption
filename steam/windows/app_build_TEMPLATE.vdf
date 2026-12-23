@@ -1,0 +1,11 @@
+"AppBuild"
+{
+  "AppID" "<APPID>"
+  "Desc" "Windows x64 prerequisite test"
+  "ContentRoot" "<CONTENT_ROOT>"
+  "BuildOutput" "<BUILD_OUTPUT_DIRECTORY>"
+  "Depots"
+  {
+    "<DEPOTID>" "depot_build_<DEPOTID>.vdf"
+  }
+}

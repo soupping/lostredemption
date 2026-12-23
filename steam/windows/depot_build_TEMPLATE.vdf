@@ -1,0 +1,12 @@
+"DepotBuild"
+{
+  "DepotID" "<DEPOTID>"
+  "ContentRoot" "<STAGING_DIRECTORY>"
+  "FileMapping"
+  {
+    "LocalPath" "*"
+    "DepotPath" "."
+    "Recursive" "1"
+  }
+  "InstallScript" "installscript.vdf"
+}

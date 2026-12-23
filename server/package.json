@@ -1,0 +1,16 @@
+{
+  "name": "lost-redemption-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "失落救赎 · 静态托管 + 昵称登录 + 云存档（Node + Express + 内置 SQLite）",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "express": "^4.22.3"
+  }
+}

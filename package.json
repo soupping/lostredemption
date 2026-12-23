@@ -1,0 +1,31 @@
+{
+  "name": "lost-redemption",
+  "version": "0.1.1",
+  "description": "三层异世界策略游戏：浏览器版与 Windows 单机版。",
+  "scripts": {
+    "start": "node server/server.js",
+    "desktop": "dotnet run --project desktop/windows/LostRedemption.Windows.csproj -c Release",
+    "pack:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/pack-windows.ps1",
+    "dist:win": "npm run pack:win",
+    "icons": "node tools/assets/gen_icons.js",
+    "test:desktop": "dotnet build desktop/windows/LostRedemption.Windows.csproj -c Release --no-restore",
+    "test": "npm run test:seeded-maps && npm run test:seeded-run && npm run test:regressions && npm run test:opportunities && npm run test:endings && npm run test:rebels && npm run test:route-probe && npm run test:economy",
+    "test:regressions": "node tools/sim/sim_regressions.js",
+    "test:opportunities": "node tools/sim/sim_opportunities.js",
+    "test:endings": "node tools/sim/sim_endings_siege.js",
+    "test:rebels": "node tools/sim/sim_rebels.js",
+    "test:seeded-maps": "node tools/sim/sim_seeded_maps.js",
+    "test:seeded-run": "node tools/sim/sim_seeded_run.js",
+    "test:smoke": "node tools/sim/sim_smoke.js",
+    "test:route-probe": "node tools/sim/sim_route_probe.js",
+    "test:economy": "node tools/sim/sim_economy_core.js && node tools/sim/sim_economy_upper.js && node tools/sim/sim_economy_lower.js && node tools/sim/sim_economy_story.js",
+    "sim:strategy": "node tools/sim/sim_strategy.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "jsdom": "^30.0.1"
+  }
+}

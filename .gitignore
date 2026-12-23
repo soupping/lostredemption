@@ -1,0 +1,10 @@
+node_modules/
+server/node_modules/
+release/
+release-smoke/
+server/data/
+desktop/.tmp/
+desktop/windows/bin/
+desktop/windows/obj/
+steam/stage/
+steam/windows/redist/*.exe

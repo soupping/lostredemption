@@ -1,0 +1,327 @@
+{
+  "schema": 1,
+  "generatedAt": "2026-09-23T14:59:03.943Z",
+  "suite": "map-baseline",
+  "suiteDescription": "三层真实地图生成与功能分布基线。",
+  "seedFile": "D:\\mygame\\tools\\sim\\balance_seeds.json",
+  "seedSet": "baseline",
+  "seeds": [
+    101,
+    509,
+    2027,
+    8191,
+    65537,
+    104729,
+    982451653,
+    2147483647,
+    32452843,
+    49979687,
+    67867967,
+    86028121,
+    104395303,
+    122949829,
+    141650939,
+    160481183,
+    179424673,
+    198491317,
+    217645177,
+    236887691,
+    256203161,
+    275604541,
+    295075153,
+    314606891,
+    334214467,
+    353907233,
+    373587883,
+    393356197,
+    413158511,
+    433024253,
+    452930477,
+    472882049,
+    492876847,
+    512927377,
+    533000389,
+    553105253,
+    573259391,
+    593441843,
+    613651349,
+    633910099,
+    654188383,
+    674506111,
+    694847539,
+    715225739,
+    735632791,
+    756065179,
+    776531419,
+    797003437,
+    817504243,
+    838041647,
+    858599503,
+    879190747,
+    899809363,
+    920419813,
+    941083987,
+    961748941,
+    1234567891,
+    1003155119,
+    1023837479,
+    1044519973,
+    1065202453,
+    1085885963,
+    1106569609,
+    1127253269,
+    1147936937,
+    1168620611,
+    1189304291,
+    1219987973
+  ],
+  "verifyReplay": true,
+  "recordCount": 68,
+  "failedCount": 0,
+  "build": {
+    "project": {
+      "name": "lost-redemption",
+      "version": "0.1.1"
+    },
+    "node": "v24.16.0",
+    "platform": "win32-x64",
+    "sourceFiles": [
+      {
+        "file": "web/game.js",
+        "sha256": "e4ba2b32db88f4463511dcbc59e2fbeb7683cfc330db7c289ba7593d2f933843"
+      },
+      {
+        "file": "web/upper.js",
+        "sha256": "8b465b1dc6a982bb13fff88cdcd01118c27295e6fce9ba5cf693f3d4fe9afe92"
+      },
+      {
+        "file": "web/lower.js",
+        "sha256": "7ff9e9521df6fb338168fb731806c61dd71b8259afcf8899162640535814212a"
+      },
+      {
+        "file": "web/story.js",
+        "sha256": "672187359c378516bad6c7843d750867143522ee4b5582a93c083846178c3fca"
+      },
+      {
+        "file": "web/tutorial.js",
+        "sha256": "a74ccc086a4f54afcddd766441a69c84e0656c5646a6c8527201769f1934ee14"
+      },
+      {
+        "file": "web/scenarios.js",
+        "sha256": "9d4de5e8165cac27779cdab25bb4cd691f3fa7905755aa0547ee0595e448b99a"
+      },
+      {
+        "file": "web/save.js",
+        "sha256": "c3671d7292bd1219c99fb24255a8cbb9d1be3a0a450238980cf325c7dc178d6f"
+      }
+    ],
+    "sourceHash": "e075dabb2d5e2473f54473d3e33accf9f41e14f7259183e98d61983ec4b007d0",
+    "ruleset": {
+      "CONFIG": {
+        "W": 10,
+        "H": 8,
+        "AP_PER_DAY": 3,
+        "BUILD_POINTS_PER_DAY": 1,
+        "INIT_SWORD": 20,
+        "INIT_SHIELD": 10,
+        "INIT_WOOD": 20,
+        "BASE_CAP": 75,
+        "LIFE_MAX": 150,
+        "REST_LIFE": 6,
+        "TRAIN_LIFE": 8,
+        "RECRUIT_LIFE": 0.5,
+        "RECRUIT_NUM": 8,
+        "BREAK_WOOD": 6,
+        "BREAK_LIFE": 20,
+        "BUILD_COST": 5,
+        "RESPAWN_DAYS": 4,
+        "REBUILD_LIFE": 60,
+        "RETREAT_DAY": 25,
+        "RETREAT_WARN": 22,
+        "SWORD_ATK": 3,
+        "SHIELD_DEF": 2,
+        "DRAGOON_ATK": 4,
+        "BOMBER_ATK": 3.5,
+        "TRAIN_BONUS": 0.5,
+        "ENEMY_UNIT": 2.5,
+        "ENEMY_NEAR": 1,
+        "ENEMY_FAR": 0.5,
+        "OPENING_ENEMY_POWER_RATIO": 0.9,
+        "GARRISON": 2.5,
+        "GARRISON_CAP": 150,
+        "GOLD_WALL_HP": 2,
+        "SIEGE_RAM_DURABILITY": 2,
+        "SIEGE_RAM_MAX": 2,
+        "VOLLEY_RATE": 0.2,
+        "GARRISON_XBOW": 0.25,
+        "XBOW_CAP": 25,
+        "XBOW_ATK": 2.4,
+        "XBOW_CAMPS": 2,
+        "XBOW_RECRUIT": 3,
+        "CAMP_BUILD_POINTS": 1,
+        "CAMP_WOOD": 4,
+        "CAMP_LURE_R": 6,
+        "SENTRY_CAMPS_MAX": 2,
+        "SUPPLY_WAVES": [
+          [
+            {
+              "guard": 16,
+              "cargo": 6
+            },
+            {
+              "guard": 22,
+              "cargo": 8
+            }
+          ],
+          [
+            {
+              "guard": 20,
+              "cargo": 8
+            },
+            {
+              "guard": 26,
+              "cargo": 10
+            }
+          ],
+          [
+            {
+              "guard": 24,
+              "cargo": 10
+            },
+            {
+              "guard": 30,
+              "cargo": 12
+            }
+          ],
+          [
+            {
+              "guard": 28,
+              "cargo": 13
+            },
+            {
+              "guard": 34,
+              "cargo": 15
+            }
+          ]
+        ],
+        "SUPPLY_DAYS": [
+          7,
+          14,
+          21,
+          28
+        ],
+        "SUPPLY_WOOD": 6,
+        "SUPPLY_BOMB_CHANCE": 0.15,
+        "SUPPLY_RAM_CHANCE": 0.35,
+        "SUPPLY_STEPS": 2,
+        "SUPPLY_GATE_MIN_PLAYER_DIST": 3,
+        "SUPPLY_GATE_MIN_ROUTE_STEPS": 2,
+        "SURRENDER_SUPPLY_NEED": 3,
+        "STARVE_DAYS": 3,
+        "STARVE_LOSS": 5,
+        "ARSENAL_GUARD_RATIO": 0.25,
+        "ARSENAL_POWER_REDUCTION": 0.15,
+        "SIEGE_SKIRMISH_LOSS": 0.34,
+        "SCOUT_SIZE": 6,
+        "BLOCKER_SIZE": 16,
+        "BLOCKER_HOLD": 3,
+        "XBOW_WOOD": 8,
+        "VISION": 3,
+        "OMEN_RUMOR_RANGE": 6,
+        "FOG_ALPHA": 0.22,
+        "BASE_ALARM": 4,
+        "SAFE_LIFE": 120,
+        "SAFE_BREAK_LIFE": 80,
+        "SAFE_LIFE_COST": 10,
+        "SAFE_FREE_DAYS": 3,
+        "HOUSE_CHARM_LIFE": 25,
+        "DISBAND_NUM": 10,
+        "DISBAND_MAX": 3,
+        "RESOURCE_ROOMS": 6,
+        "DEAD_END_RESOURCE_ROOMS": 2,
+        "SHOPS": 2,
+        "CRACKS": 4,
+        "TUNNELS": 3,
+        "ABYSS_SOUL_CAP": 60,
+        "ABYSS_GUIDE_MIN": 10
+      },
+      "SKY": {
+        "ISLANDS": 24,
+        "FREE_DIST": 3,
+        "COST_DIST": [
+          5,
+          7,
+          9
+        ],
+        "ENEMY_RANGE": 3.2,
+        "ALERT_RANGE_CAP": 4.1,
+        "ALERT_POWER_CAP": 1.45,
+        "RECOIL_RATE": 0.08,
+        "RECOIL_MIN": 0.4,
+        "RECOIL_MAX": 0.8,
+        "PUSH_RANGE": 6,
+        "PUSH_DIST": 3,
+        "REGROW_DAYS": 2,
+        "GOLD_STOCK": {
+          "dragoon": 8,
+          "bomber": 6
+        },
+        "PATROL_CAP": 2,
+        "PATROL_RATE": 0.3,
+        "WATCHTOWER_GUARD": 45,
+        "ASSIMILATE_MAX": 3,
+        "HIRE_COST": 3
+      },
+      "ABYSS": {
+        "PLATFORMS": 40,
+        "W": 26,
+        "H": 12,
+        "TRIBES": 11,
+        "TREASURES": 7,
+        "MAX_DAY": 12,
+        "OUTSIDE_DAYS": [
+          1,
+          3,
+          5
+        ],
+        "SOUL_CAP": 60,
+        "SOUL_MIN": 10,
+        "SOUL_POWER": 2.2,
+        "GUIDE_MIN": 10,
+        "SUMMON_N": 6,
+        "SUMMON_RAGE": 8,
+        "RAGE_KILL": 8,
+        "RAGE_ERODE": 2,
+        "REST_RAGE": 6,
+        "SPACE_RANGE": 4,
+        "FOLD_USES": 2,
+        "FOLD_MIN_DIST": 5,
+        "FOLD_SEGMENT": 3.1,
+        "FOLD_MAX_NODES": 6,
+        "ENTER_RAGE": 35,
+        "INJECT_AP": 2,
+        "INJECT_MAX": 3,
+        "TRIBUTE_MAX": 2,
+        "DOCK_RANGE": 2.2,
+        "SNAP_RANGE": 3,
+        "REBEL_MAX": 3,
+        "REBEL_OCCUPY_GROW": 2,
+        "REBEL_GROW": 3,
+        "REBEL_ERODE": 1,
+        "REBEL_ISOLATED_DECAY": 2,
+        "POLLUTION_RAGE": 3,
+        "WISPS": 7,
+        "WISP_MIN": 2,
+        "WISP_MAX": 4,
+        "ECHOES": 2,
+        "ECHO_SIZE": 30,
+        "ECHO_AP": 2
+      }
+    },
+    "rulesetHash": "4c29673f5ee4702c76545fc54bb35edf913e546cbf48546ebb9e3b4beb5f1efb",
+    "rng": {
+      "version": 1,
+      "seed": 101
+    }
+  }
+}
