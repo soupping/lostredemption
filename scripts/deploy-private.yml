@@ -1,0 +1,14 @@
+name: Deploy production
+on:
+  schedule:
+    - cron: '2-59/5 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency: lostredemption-production
+jobs:
+  deploy:
+    if: github.repository == 'soupping/lostredemption-deploy' && github.event.repository.private && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64, lostredemption-production]
+    timeout-minutes: 15
+    steps:
+      - run: sudo -n /usr/local/sbin/lr-deploy

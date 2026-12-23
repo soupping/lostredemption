@@ -1,109 +1,49 @@
-#!/usr/bin/env bash
-# Deploy web/ and server/ to the production host over SSH.
-# Required: SERVER_HOST, SSH_KEY. Optional: SERVER_USER, SERVER_PORT, SERVER_DIR,
-# BACKUP_DIR, PM2_APP, APP_PORT.
+#!/bin/bash
+# Installed by the administrator, never executed from the runner workspace.
 set -euo pipefail
-
-: "${SERVER_HOST:?Set SERVER_HOST}"
-SERVER_USER="${SERVER_USER:-root}"
-SERVER_PORT="${SERVER_PORT:-22}"
-SSH_KEY="${SSH_KEY:-$HOME/.ssh/deploy_key}"
-SERVER_DIR="${SERVER_DIR:-/var/www/lost_redemption}"
-BACKUP_DIR="${BACKUP_DIR:-/var/www/lost_redemption-backups}"
-PM2_APP="${PM2_APP:-lost-redemption}"
-APP_PORT="${APP_PORT:-4000}"
-
-if [ ! -f "$SSH_KEY" ]; then
-  echo "SSH key not found: $SSH_KEY" >&2
-  exit 1
+export HOME=/root PATH=/usr/local/bin:/usr/bin:/bin
+umask 077
+cd /root
+exec 9>/run/lr-deploy.lock
+flock -n 9 || exit 0
+repo=soupping/lostredemption
+dir=/var/www/lost_redemption
+backups=/var/www/lost_redemption-backups
+api=https://api.github.com/repos/$repo
+runs=$(curl -fsS --max-time 30 "$api/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=1")
+sha=$(jq -er '.workflow_runs[0].head_sha | select(test("^[0-9a-f]{40}$"))' <<<"$runs")
+if [[ $(jq -r '.workflow_runs[0].conclusion' <<<"$runs") != success ]]; then
+  echo "Skipping $sha: main CI has not passed"
+  exit 0
 fi
-if [ ! -d web ] || [ ! -d server ]; then
-  echo "Run this script from the repository root." >&2
-  exit 1
+if [[ -f $dir/.deployed && $(<"$dir/.deployed") == "$sha" ]]; then
+  echo "Already deployed $sha"
+  exit 0
 fi
-
-INDEX_MARKER="$(grep -oE 'game\.js\?v=[0-9]+' web/index.html | head -n 1)"
-if [ -z "$INDEX_MARKER" ]; then
-  echo "Could not find game.js version marker in web/index.html" >&2
-  exit 1
-fi
-
-REMOTE="$SERVER_USER@$SERVER_HOST"
-SSH_OPTS=(-i "$SSH_KEY" -p "$SERVER_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes)
-RSYNC_SSH="ssh -i $SSH_KEY -p $SERVER_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes"
-TS="$(date -u +%Y%m%dT%H%M%SZ)"
-
-echo "==> Backing up current release and database on $SERVER_HOST"
-ssh "${SSH_OPTS[@]}" "$REMOTE" bash -s -- "$SERVER_DIR" "$BACKUP_DIR" "$TS" <<'REMOTE_BACKUP'
-set -euo pipefail
-DIR=$1
-BACKUPS=$2
-TS=$3
-mkdir -p "$BACKUPS"
-if [ -d "$DIR/web" ]; then
-  tar -czf "$BACKUPS/code-$TS.tar.gz" \
-    --exclude='server/data' --exclude='server/node_modules' \
-    -C "$DIR" web server
-  echo "code backup: $BACKUPS/code-$TS.tar.gz"
-fi
-if [ -f "$DIR/server/data/game.db" ]; then
-  (
-    cd "$DIR/server"
-    node - "$DIR/server/data/game.db" "$BACKUPS/game-$TS.db" <<'NODE'
+stage=$(mktemp -d /var/www/lr-build.XXXXXXXX)
+trap 'rm -rf -- "$stage"' EXIT
+git clone --quiet --depth 1 --branch main --single-branch https://github.com/$repo.git "$stage"
+[[ $(git -C "$stage" rev-parse HEAD) == "$sha" ]] || { echo 'main changed; waiting for CI'; exit 0; }
+cd "$stage/server"
+npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+pm2=$(find /root/.nvm/versions/node -path '*/bin/pm2' | sort -V | tail -1)
+test -x "$pm2"
+[[ $(git ls-remote origin refs/heads/main | cut -f1) == "$sha" ]] || { echo 'main changed before deployment' >&2; exit 1; }
+ts=$(date -u +%Y%m%dT%H%M%SZ)
+mkdir -p "$backups"
+tar -czf "$backups/code-$ts.tar.gz" --exclude=server/data --exclude=server/node_modules -C "$dir" web server
+if [[ -f $dir/server/data/game.db ]]; then
+  node - "$dir/server/data/game.db" "$backups/game-$ts.db" <<'NODE'
 const { DatabaseSync, backup } = require('node:sqlite');
-(async () => {
-  const source = new DatabaseSync(process.argv[2], { readOnly: true });
-  try { await backup(source, process.argv[3]); }
-  finally { source.close(); }
-})().catch((err) => { console.error(err); process.exit(1); });
+const db = new DatabaseSync(process.argv[2], { readOnly: true });
+backup(db, process.argv[3]).finally(() => db.close());
 NODE
-  )
-  echo "database backup: $BACKUPS/game-$TS.db"
 fi
-REMOTE_BACKUP
-
-echo "==> Syncing web/"
-rsync -az --delete -e "$RSYNC_SSH" web/ "$REMOTE:$SERVER_DIR/web/"
-
-echo "==> Syncing server files (preserving data/ and node_modules/)"
-rsync -az --delete --exclude '/data/' --exclude '/node_modules/' --exclude '.env' \
-  -e "$RSYNC_SSH" server/ "$REMOTE:$SERVER_DIR/server/"
-
-echo "==> Installing production dependencies and restarting $PM2_APP"
-ssh "${SSH_OPTS[@]}" "$REMOTE" bash -s -- "$SERVER_DIR" "$PM2_APP" "$APP_PORT" "$INDEX_MARKER" <<'REMOTE_APPLY'
-set -euo pipefail
-DIR=$1
-APP=$2
-PORT=$3
-MARKER=$4
-cd "$DIR/server"
-npm ci --omit=dev --no-audit --no-fund
-
-PM2_BIN="${PM2_BIN:-$(command -v pm2 2>/dev/null || true)}"
-if [ -z "$PM2_BIN" ]; then
-  PM2_BIN="$(ls -1 /root/.nvm/versions/node/*/bin/pm2 2>/dev/null | sort -V | tail -n 1 || true)"
-fi
-if [ -z "$PM2_BIN" ] || [ ! -x "$PM2_BIN" ]; then
-  echo "pm2 not found on server" >&2
-  exit 1
-fi
-
-"$PM2_BIN" restart "$APP" >/dev/null
-"$PM2_BIN" save >/dev/null
-
-for _ in $(seq 1 20); do
-  if curl -fsS --max-time 2 "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then
-    break
-  fi
-  sleep 1
-done
-curl -fsS --max-time 5 "http://127.0.0.1:${PORT}/api/health"
-echo
-if ! curl -fsS --max-time 5 "http://127.0.0.1:${PORT}/" | grep -Fq "$MARKER"; then
-  echo "Deployed index does not contain expected marker: $MARKER" >&2
-  exit 1
-fi
-echo "OK: $MARKER"
-REMOTE_APPLY
-
-echo "==> Deployed $SERVER_HOST ($TS)"
+rsync -a --delete --exclude=/data/ --exclude=.env "$stage/server/" "$dir/server/"
+rsync -a --delete "$stage/web/" "$dir/web/"
+cd "$dir/server"
+"$pm2" restart lost-redemption 9>&- >/dev/null
+curl -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:4000/api/health | jq -e '.ok == true'
+curl -fsS --max-time 5 http://127.0.0.1:4000/ | cmp - "$stage/web/index.html"
+printf '%s\n' "$sha" > "$dir/.deployed"
+echo "Deployed $sha"

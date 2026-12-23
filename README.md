@@ -261,25 +261,13 @@ apt-get install -y certbot python3-certbot-nginx
 certbot --nginx -d game.example.com
 ```
 
-### 6. GitHub Actions 自动部署（当前线上）
+### 6. GitHub Actions 自动部署
 
-推送到 `main` 后，`.github/workflows/ci.yml` 会先运行规则测试与冒烟测试；测试通过后执行 `scripts/deploy-server.sh`，通过 SSH 更新 `/var/www/lost_redemption` 下的 `web/` 与 `server/`，保留 `server/data/`，并把旧代码和数据库备份到 `/var/www/lost_redemption-backups/`。
+公开仓库只在 GitHub 托管机器上测试。不要把生产 Runner 注册到公开仓库，也不要在这里保存服务器 SSH 私钥。
 
-仓库 **Settings → Secrets and variables → Actions** 至少需要：
+将 `scripts/deploy-private.yml` 放入私有仓库 `soupping/lostredemption-deploy` 的 `.github/workflows/`，仅向部署管理员开放写权限。将 Linux Runner 注册到该私有仓库，添加 `lostredemption-production` 标签。私有工作流每 5 分钟检查一次，也可手动触发；GitHub 调度可能延迟。
 
-| Secret | 说明 |
-|---|---|
-| `SERVER_HOST` | 服务器 IP 或主机名 |
-| `SERVER_SSH_KEY` | 部署用 SSH 私钥全文（OpenSSH 格式） |
-| `SERVER_USER` | 可选，默认 `root` |
-| `SERVER_PORT` | 可选，默认 `22` |
-| `SERVER_KNOWN_HOSTS` | 可选，固定的 `known_hosts` 内容；不设置时部署步骤用 `ssh-keyscan` 获取 |
-
-本地也可以直接执行同一脚本：
-
-```bash
-SERVER_HOST=你的服务器IP SSH_KEY=~/.ssh/你的私钥 bash scripts/deploy-server.sh
-```
+服务器上由管理员安装 `scripts/deploy-server.sh` 为 root 所有的 `/usr/local/sbin/lr-deploy`，仅允许 Runner 通过 sudo 无参数执行这个固定命令。脚本独立核对公开仓库 `main` 最新推送的 CI 结果与实际提交，备份代码和 SQLite 后更新 `/var/www/lost_redemption`，保留 `server/data/`。备份在 `/var/www/lost_redemption-backups/`。只有健康检查和首页比对通过才记录已部署版本。请保护 `main` 的写入权限，合并前审查服务端代码。
 
 ### 7. （可选）Docker 部署
 
