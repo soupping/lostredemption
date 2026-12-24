@@ -676,7 +676,12 @@ body[data-layer="mid"] #legend { display: grid; gap: 3px; margin-top: 10px; padd
 :is(#scen-why-ok, #btn-help-close, #btn-shop-close, #btn-restart, .shop-card button):hover:not(:disabled) {
   background: var(--deep); filter: brightness(1.15);
 }
-#overlay-box { width: 560px; text-align: center; }
+#overlay-box { width: 560px; text-align: center; animation: overlayRise .46s cubic-bezier(.2,.8,.2,1) both; }
+#overlay-box.win { border-top-color: #c9a227; }
+#overlay-box.lose { border-top-color: #a84032; }
+#overlay-box.win > h2 { animation: overlayGlow .95s ease-out both; }
+@keyframes overlayRise { from { opacity: 0; transform: translateY(14px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes overlayGlow { 0% { text-shadow: 0 0 0 #c9a22700; letter-spacing: .16em; } 38% { text-shadow: 0 0 16px #c9a22799; letter-spacing: .13em; } 100% { text-shadow: 0 0 0 #c9a22700; letter-spacing: .09em; } }
 #overlay-box p, .sv-hint { white-space: pre-line; }
 #btn-restart { margin-top: 20px; }
 #sv-box { width: 390px; }

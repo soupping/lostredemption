@@ -56,6 +56,8 @@
     'arrow-volley': 130, 'arrow-in': 130, 'bolt-shot': 55, 'bomb-volley': 80,
     'bomb': 160, 'bomb-fuse': 100, 'break': 100, 'siege-impact': 100,
     'facility-break': 180, 'gate-open': 150, 'ram-crack': 150, 'ram-breach': 150,
+    'arrow-hit': 90, 'wall-bump': 110, snap: 180, slay: 180, thunder: 900,
+    'ending-win': 1000, 'ending-loss': 1000,
   };
 
   function audioContext() {
@@ -119,6 +121,14 @@
       case 'siege-impact': playSample(name, delay, volume ?? 0.6); break;
       case 'facility-break': playSample(name, delay, volume ?? 0.55); break;
       case 'gate-open': playSample(name, delay, volume ?? 0.55); break;
+      // 战斗、攻城、雷击与终局提示统一播放 REAPER 离线渲染的采样。
+      case 'arrow-hit': playSample(name, delay, volume ?? 0.5); break;
+      case 'wall-bump': playSample(name, delay, volume ?? 0.42); break;
+      case 'snap': playSample(name, delay, volume ?? 0.56); break;
+      case 'slay': playSample(name, delay, volume ?? 0.54); break;
+      case 'thunder': playSample(name, delay, volume ?? 0.68); break;
+      case 'ending-win': playSample(name, delay, volume ?? 0.46); break;
+      case 'ending-loss': playSample(name, delay, volume ?? 0.46); break;
       case 'move-mid': tone(190, .07, .025, 'triangle', 145); break;
       case 'move-upper': tone(310, .18, .032, 'sine', 520); setTimeout(() => tone(520, .12, .02, 'sine', 650), 80); break;
       // 下层移动保留一点深处回响，但不用明亮三角波，避免连续移动时刺耳。

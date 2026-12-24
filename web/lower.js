@@ -1042,6 +1042,7 @@ function spaceMoveDo(id, wx, wy) {
   // 绷断动画：残线红光闪烁 + 火花（沿旧通道两端）
   for (const sn of snapped)
     pushAnim({ kind: 'snap', x1: sn.px, y1: sn.py, x2: sn.ox, y2: sn.oy, dur: 750 });
+  if (snapped.length && typeof sfx === 'function') sfx('snap', 0, 0.48);
   for (const other of docked) rememberLowerRoute(id, other, 'move-platform');
   // 穿台接通：移动后关联通道（含新接驳）穿过第三方平台的，顺势补连
   const linkedSet = new Set();

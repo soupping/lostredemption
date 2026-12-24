@@ -24,6 +24,9 @@ const dom = new JSDOM(html, { url: 'http://localhost/', pretendToBeVisual: true,
 const { window } = dom;
 window.HTMLCanvasElement.prototype.getContext = function () { return uni(); };
 window.HTMLCanvasElement.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1200, height: 600, right: 1200, bottom: 600 });
+// jsdom 不实现 HTMLMediaElement 的播放控制；音频采样只验证触发路径，不实际解码。
+window.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
+window.HTMLMediaElement.prototype.pause = function () {};
 window.requestAnimationFrame = () => 1;
 window.cancelAnimationFrame = () => {};
 window.scrollTo = () => {};

@@ -1692,7 +1692,7 @@ function battle(enemySize, label, enemyType, ambush, siegeK, fort, playerK, igno
   // 弩手·据守反击：被接战时先手放箭（视觉先至，数值已计入 ×1.3）
   if (ambush && p.xbow > 0 && S.layer === 'mid') {
     pushAnim({ kind: 'volley-out', wx: p.x + 0.5, wy: p.y + 0.5, n: Math.min(8, p.xbow), dur: 600 });
-    if (typeof sfx === 'function') sfx('arrow-volley', 0, 0.46);
+    if (typeof sfx === 'function') { sfx('arrow-volley', 0, 0.46); sfx('arrow-hit', 320, 0.34); }
     startAnims();
   }
   // 破军 Lv3：每日首战，战力 +25%
@@ -2214,7 +2214,7 @@ function resolveRoomBattles() {
       }
       log(`城头箭雨！守城弩手 ${xb} 人齐射（你的远程压制了 ${supp} 人${S.player.xbow >= 2 ? '，弩手对射有功' : ''}）——冲锋路上倒下 ${volley} 人。`, 'bad');
       pushAnim({ kind: 'volley', wx: p.x + 0.5, wy: p.y + 0.5, n: Math.min(12, Math.max(5, volley + 2)), dur: 850 });
-      if (typeof sfx === 'function') sfx('arrow-in', 0, 0.62);
+      if (typeof sfx === 'function') { sfx('arrow-in', 0, 0.62); sfx('arrow-hit', 430, 0.38); }
       startAnims();
     } else if (xb > 0) {
       log(S.siegeArrowDisabled ? '箭楼已被夺取：城头没有箭雨落下。' : `你的远程火力完全压制了城头弩手（${supp}/${xb}）——无人敢探出城垛！`, 'good');
@@ -3781,8 +3781,9 @@ function assaultCamp(e, cr) {
     const dmg = Math.min(e.size, g * 2);
     e.size -= dmg; S.deadTotal += dmg;
     if (S.layer === 'mid') {
-      pushAnim({ kind: 'volley-out', wx: cr.x + 0.5, wy: cr.y + 0.5, n: Math.min(8, g), dur: 600 });
-      if (typeof sfx === 'function') sfx('arrow-volley', 0, 0.5);
+      pushAnim({ kind: 'volley-out', wx: cr.x + 0.5, wy: cr.y + 0.5,
+        tx: e.x + 0.5, ty: e.y + 0.5, n: Math.min(8, g), dur: 600 });
+      if (typeof sfx === 'function') { sfx('arrow-volley', 0, 0.5); sfx('arrow-hit', 320, 0.34); }
       startAnims();
     }
     if (e.size <= 0 && e.royal) rewardSupplyIntercept(e);
@@ -4260,8 +4261,9 @@ function enemyPhase(options) {
       else e.slowDay = S.day + 1;
     }
     if (S.layer === 'mid') {
-      pushAnim({ kind: 'volley-out', wx: c.x + 0.5, wy: c.y + 0.5, n: Math.min(8, c.garrisonXbow), dur: 600 });
-      if (typeof sfx === 'function') sfx('arrow-volley', 0, 0.45);
+      pushAnim({ kind: 'volley-out', wx: c.x + 0.5, wy: c.y + 0.5,
+        tx: e.x + 0.5, ty: e.y + 0.5, n: Math.min(8, c.garrisonXbow), dur: 600 });
+      if (typeof sfx === 'function') { sfx('arrow-volley', 0, 0.45); sfx('arrow-hit', 320, 0.32); }
       startAnims();
     }
     log(`哨营 (${c.x},${c.y}) 集中射击敌军 #${e.id}：歼敌 ${dmg} 人${e.size && !e.guard ? '，明日少走一步' : ''}。`, 'good');
@@ -4724,7 +4726,14 @@ function endGame(title, text, win) {
   $('#overlay-title').style.color = win ? '#b3814d' : '#b04030';
   const echo = typeof storyEpilogue === 'function' ? storyEpilogue() : '';
   $('#overlay-text').textContent = text + (echo ? `\n\n${echo}` : '');
+  const box = $('#overlay-box');
+  if (box) {
+    box.classList.remove('win', 'lose');
+    void box.offsetWidth;
+    box.classList.add(win ? 'win' : 'lose');
+  }
   $('#overlay').classList.remove('hidden');
+  if (typeof sfx === 'function') sfx(win ? 'ending-win' : 'ending-loss', 0, 0.42);
   if (typeof svClearSave === 'function') svClearSave();   // 终局清档：旧档作废，重新开始即新局
 }
 
@@ -5968,30 +5977,65 @@ function drawAnims(now) {
       // 箭雨：volley=城头射向冲锋军团（攻城）；volley-out=我军弩手向外齐射（据守反击）
       const out = a.kind === 'volley-out';
       const [sx, sy] = proj(a.wx, a.wy);
+      const [tx, ty] = out && a.tx !== undefined ? proj(a.tx, a.ty) : [sx + T * 0.54, sy - wallHeight() * 1.3];
       const n = a.n || 6;
+      const unit = Math.max(0.72, Math.min(1.25, T / 100));
+      const lift = wallHeight() * 1.3;
+      ctx.save();
       for (let i = 0; i < n; i++) {
-        const delay = i * 0.07;
-        const k2 = Math.min(1, Math.max(0, (t - delay) / 0.45));
+        const delay = i * 0.055;
+        const k2 = (t - delay) / 0.44;
         if (k2 <= 0 || k2 >= 1) continue;
-        const side = i % 2 ? 1 : -1;
-        let x0 = sx + side * T * 0.48, y0 = sy - wallHeight() * 1.3 - (i % 3) * 7;
-        let x1 = sx + (i - n / 2) * 3.5, y1 = sy - 10;
-        if (out) { const tx2 = x0, ty2 = y0; x0 = x1; y0 = y1; x1 = tx2; y1 = ty2; }
-        const cx = x0 + (x1 - x0) * k2, cy = y0 + (y1 - y0) * k2;
-        ctx.strokeStyle = `rgba(80,62,36,${0.95 - k2 * 0.25})`; ctx.lineWidth = 1.8;
-        ctx.beginPath();
-        ctx.moveTo(cx - (x1 - x0) * 0.16, cy - (y1 - y0) * 0.16);
-        ctx.lineTo(cx, cy); ctx.stroke();
-        ctx.fillStyle = `rgba(60,45,25,${0.95 - k2 * 0.25})`;   // 箭头
-        ctx.beginPath(); ctx.arc(cx, cy, 1.4, 0, Math.PI * 2); ctx.fill();
+        let x0, y0, x1, y1;
+        if (!out) {
+          // 城头高处抛射到冲锋军团，落点略向两侧散开。
+          x0 = sx + T * 0.54 + ((i % 3) - 1) * T * 0.11;
+          y0 = sy - lift - (i % 4) * 7;
+          x1 = sx + (i - (n - 1) / 2) * T * 0.085;
+          y1 = sy - T * 0.08;
+        } else {
+          // 我军弩手向外齐射，箭束越过前沿落向敌阵。
+          x0 = sx + (i - (n - 1) / 2) * T * 0.085;
+          y0 = sy - T * 0.12;
+          x1 = tx + ((i % 3) - 1) * T * 0.11;
+          y1 = ty - (i % 4) * 7;
+        }
+        const arc = Math.sin(k2 * Math.PI) * T * (out ? 0.3 : 0.38);
+        const cx = x0 + (x1 - x0) * k2;
+        const cy = y0 + (y1 - y0) * k2 - arc;
+        const pk = Math.max(0, k2 - 0.16);
+        const px = x0 + (x1 - x0) * pk;
+        const py = y0 + (y1 - y0) * pk - Math.sin(pk * Math.PI) * T * (out ? 0.3 : 0.38);
+        const ang = Math.atan2(cy - py, cx - px);
+        const fade = 0.95 - k2 * 0.2;
+        ctx.strokeStyle = `rgba(86,63,34,${fade * 0.45})`; ctx.lineWidth = 2.4 * unit;
+        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(cx, cy); ctx.stroke();
+        ctx.save();
+        ctx.translate(cx, cy); ctx.rotate(ang);
+        ctx.strokeStyle = `rgba(76,54,28,${fade})`; ctx.lineWidth = 1.7 * unit;
+        ctx.beginPath(); ctx.moveTo(-T * 0.12, 0); ctx.lineTo(T * 0.05, 0); ctx.stroke();
+        ctx.fillStyle = `rgba(66,48,26,${fade})`;
+        ctx.beginPath(); ctx.moveTo(T * 0.075, 0); ctx.lineTo(T * 0.02, -T * 0.022); ctx.lineTo(T * 0.02, T * 0.022); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = `rgba(196,160,98,${fade * 0.8})`; ctx.lineWidth = 1.2 * unit;
+        ctx.beginPath(); ctx.moveTo(-T * 0.12, 0); ctx.lineTo(-T * 0.15, -T * 0.035);
+        ctx.moveTo(-T * 0.12, 0); ctx.lineTo(-T * 0.15, T * 0.035); ctx.stroke();
+        ctx.restore();
       }
-      if (t > 0.5) {   // 落点：血色溅开
-        const k3 = (t - 0.5) / 0.5;
-        ctx.fillStyle = `rgba(176,40,32,${0.4 * (1 - k3)})`;
-        for (let i = 0; i < Math.min(3, Math.ceil(n / 3)); i++) {
-          ctx.beginPath(); ctx.arc(sx + (i - 1) * 7, sy - 5, 2.5 + k3 * 5, 0, Math.PI * 2); ctx.fill();
+      if (t > 0.5) {
+        const k3 = Math.min(1, (t - 0.5) / 0.5);
+        const ix = out ? tx : sx;
+        const iy = out ? ty : sy - T * 0.06;
+        ctx.globalAlpha = Math.max(0, 1 - k3);
+        ctx.strokeStyle = out ? 'rgba(220,186,120,.8)' : 'rgba(190,54,40,.8)';
+        ctx.lineWidth = 2 * unit;
+        ctx.beginPath(); ctx.ellipse(ix, iy, T * (0.1 + k3 * 0.28), T * (0.045 + k3 * 0.12), 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = out ? 'rgba(210,178,116,.5)' : 'rgba(176,40,32,.45)';
+        for (let i = 0; i < Math.min(4, Math.ceil(n / 3)); i++) {
+          ctx.beginPath(); ctx.arc(ix + (i - 1.5) * T * 0.09, iy - 4 - k3 * T * 0.1,
+            (2.5 + (i % 2)) * unit * (1 - k3 * 0.35), 0, Math.PI * 2); ctx.fill();
         }
       }
+      ctx.restore();
     } else if (a.kind === 'hire') {
       // 雇佣：金光降临 + 金屑升起
       const [sx, sy] = proj(a.wx, a.wy);
@@ -6089,6 +6133,14 @@ function drawAnims(now) {
         ctx.fillText(`-${a.dmg}`, x0 + w2 / 2, y0 + h2 - 46 - k2 * 20);
       }
       ctx.restore();
+      // 雷击瞬间全屏冷白闪，随后只留画中画余震；不遮挡顶栏与操作按钮。
+      if (t < 0.42) {
+        const k2 = t < 0.16 ? 1 : Math.max(0, 1 - (t - 0.16) / 0.26);
+        ctx.save();
+        ctx.fillStyle = `rgba(255,250,224,${0.12 * k2 * (0.72 + 0.28 * Math.sin(t * 95))})`;
+        ctx.fillRect(0, 0, VW, VH);
+        ctx.restore();
+      }
     } else if (a.kind === 'soulclash') {
       if (a.layer === 'lower' && S.layer === 'lower') drawSoulclash(a, t);
     } else if (a.kind === 'bolt') {
@@ -7771,8 +7823,11 @@ function combatShake() {
     } else if (a.kind === 'bomb' && a.big) {
       const k = (p - 0.82) / 0.18;
       if (k > 0 && k < 1) amp = Math.max(amp, 6 * (1 - k));
-    } else if (a.kind === 'volley' && p > 0.36 && p < 0.72) {
+    } else if ((a.kind === 'volley' || a.kind === 'volley-out') && p > 0.36 && p < 0.72) {
       amp = Math.max(amp, 1.1 * Math.sin((p - 0.36) / 0.36 * Math.PI));
+    } else if (a.kind === 'thunder-cam') {
+      const k = (p - 0.04) / 0.2;
+      if (k > 0 && k < 1) amp = Math.max(amp, 4.6 * (1 - k));
     }
   }
   return amp ? Math.sin(now * 0.095) * amp : 0;
@@ -10837,6 +10892,7 @@ function keyMove(dir, isRepeat) {
   S.midKeyTarget = null;
   // 撞墙：晃动 + 提示；600ms 内同向再按（非按住连发）= 破墙
   pushWallAnim(p.x, p.y, nx, ny, 'wall-bump', 240);
+  if (typeof sfx === 'function') sfx('wall-bump', 0, 0.36);
   if (bumpArm && bumpArm.dir === dir && now - bumpArm.t < 600 && !isRepeat) {
     bumpArm = null;
     if (S.ap < 1) { log('行动点不足，无法破墙。', 'bad'); noApFx(); return; }
