@@ -393,6 +393,7 @@ function skyMove(toId) {
   if (slayAfter) {
     from.ferry = 'dead'; from.regrow = 3; U.slayDeparture = null;
     pushAnim({ kind: 'slay', wx: from.x, wy: from.y, dur: 520 });
+    if (typeof sfx === 'function') sfx('slay', 0, 0.46);
     startAnims();
     log(`离岛后灭口：浮岛 #${from.id} 的摆渡人已死，身后航线锚定 3 天——追兵无法循路跟来。`, 'good');
     if (typeof storyNotify === 'function') storyNotify('ferryman-slain', { island: from.id });
@@ -585,6 +586,7 @@ function upperAction(act) {
           const tx2 = tgt.x, ty2 = tgt.y;
           if (tgt.size <= 0) S.enemies = S.enemies.filter(e => e !== tgt);
           pushAnim({ kind: 'thunder-cam', wx: isl.x, wy: isl.y, dur: 1400, dmg, tx2, ty2 });
+          if (typeof sfx === 'function') sfx('thunder', 0, 0.62);
           startAnims();
           log(`轰雷：落雷击穿云层，劈中层 (${tx2},${ty2}) 的最强追兵——${dmg} 人灰飞烟灭（计入下层兵源）。`, 'good');
           break;
