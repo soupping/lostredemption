@@ -121,42 +121,14 @@
       case 'siege-impact': playSample(name, delay, volume ?? 0.6); break;
       case 'facility-break': playSample(name, delay, volume ?? 0.55); break;
       case 'gate-open': playSample(name, delay, volume ?? 0.55); break;
-      // 箭雨落点、撞墙、通道绷断、灭口与雷击用短促合成音，避免再加采样文件。
-      case 'arrow-hit':
-        setTimeout(() => noise(.08, .028), delay);
-        setTimeout(() => tone(190, .075, .022, 'triangle', 95), delay + 18);
-        break;
-      case 'wall-bump':
-        setTimeout(() => tone(96, .1, .038, 'sine', 62), delay);
-        setTimeout(() => noise(.055, .026), delay + 8);
-        break;
-      case 'snap':
-        setTimeout(() => noise(.07, .04), delay);
-        setTimeout(() => tone(520, .07, .02, 'sawtooth', 130), delay + 6);
-        setTimeout(() => tone(108, .13, .022, 'sine', 58), delay + 48);
-        break;
-      case 'slay':
-        setTimeout(() => noise(.13, .035), delay);
-        setTimeout(() => tone(640, .08, .018, 'triangle', 170), delay + 8);
-        setTimeout(() => tone(108, .17, .03, 'sine', 54), delay + 92);
-        break;
-      case 'thunder':
-        setTimeout(() => noise(.55, .055), delay);
-        setTimeout(() => noise(.34, .036), delay + 150);
-        setTimeout(() => tone(54, .72, .05, 'sawtooth', 32), delay);
-        setTimeout(() => tone(88, .42, .026, 'triangle', 46), delay + 45);
-        setTimeout(() => tone(41, .5, .025, 'sine', 28), delay + 250);
-        break;
-      case 'ending-win':
-        setTimeout(() => tone(392, .22, .03, 'sine'), delay + 120);
-        setTimeout(() => tone(523, .24, .03, 'sine'), delay + 250);
-        setTimeout(() => tone(659, .42, .034, 'triangle', 784), delay + 390);
-        break;
-      case 'ending-loss':
-        setTimeout(() => tone(220, .3, .03, 'sine', 174), delay + 100);
-        setTimeout(() => tone(147, .42, .03, 'triangle', 110), delay + 260);
-        setTimeout(() => tone(98, .55, .026, 'sine', 73), delay + 480);
-        break;
+      // 战斗、攻城、雷击与终局提示统一播放 REAPER 离线渲染的采样。
+      case 'arrow-hit': playSample(name, delay, volume ?? 0.5); break;
+      case 'wall-bump': playSample(name, delay, volume ?? 0.42); break;
+      case 'snap': playSample(name, delay, volume ?? 0.56); break;
+      case 'slay': playSample(name, delay, volume ?? 0.54); break;
+      case 'thunder': playSample(name, delay, volume ?? 0.68); break;
+      case 'ending-win': playSample(name, delay, volume ?? 0.46); break;
+      case 'ending-loss': playSample(name, delay, volume ?? 0.46); break;
       case 'move-mid': tone(190, .07, .025, 'triangle', 145); break;
       case 'move-upper': tone(310, .18, .032, 'sine', 520); setTimeout(() => tone(520, .12, .02, 'sine', 650), 80); break;
       // 下层移动保留一点深处回响，但不用明亮三角波，避免连续移动时刺耳。

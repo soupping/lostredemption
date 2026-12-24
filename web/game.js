@@ -3781,7 +3781,8 @@ function assaultCamp(e, cr) {
     const dmg = Math.min(e.size, g * 2);
     e.size -= dmg; S.deadTotal += dmg;
     if (S.layer === 'mid') {
-      pushAnim({ kind: 'volley-out', wx: cr.x + 0.5, wy: cr.y + 0.5, n: Math.min(8, g), dur: 600 });
+      pushAnim({ kind: 'volley-out', wx: cr.x + 0.5, wy: cr.y + 0.5,
+        tx: e.x + 0.5, ty: e.y + 0.5, n: Math.min(8, g), dur: 600 });
       if (typeof sfx === 'function') { sfx('arrow-volley', 0, 0.5); sfx('arrow-hit', 320, 0.34); }
       startAnims();
     }
@@ -4260,7 +4261,8 @@ function enemyPhase(options) {
       else e.slowDay = S.day + 1;
     }
     if (S.layer === 'mid') {
-      pushAnim({ kind: 'volley-out', wx: c.x + 0.5, wy: c.y + 0.5, n: Math.min(8, c.garrisonXbow), dur: 600 });
+      pushAnim({ kind: 'volley-out', wx: c.x + 0.5, wy: c.y + 0.5,
+        tx: e.x + 0.5, ty: e.y + 0.5, n: Math.min(8, c.garrisonXbow), dur: 600 });
       if (typeof sfx === 'function') { sfx('arrow-volley', 0, 0.45); sfx('arrow-hit', 320, 0.32); }
       startAnims();
     }
@@ -5975,6 +5977,7 @@ function drawAnims(now) {
       // 箭雨：volley=城头射向冲锋军团（攻城）；volley-out=我军弩手向外齐射（据守反击）
       const out = a.kind === 'volley-out';
       const [sx, sy] = proj(a.wx, a.wy);
+      const [tx, ty] = out && a.tx !== undefined ? proj(a.tx, a.ty) : [sx + T * 0.54, sy - wallHeight() * 1.3];
       const n = a.n || 6;
       const unit = Math.max(0.72, Math.min(1.25, T / 100));
       const lift = wallHeight() * 1.3;
@@ -5994,8 +5997,8 @@ function drawAnims(now) {
           // 我军弩手向外齐射，箭束越过前沿落向敌阵。
           x0 = sx + (i - (n - 1) / 2) * T * 0.085;
           y0 = sy - T * 0.12;
-          x1 = sx + T * 0.54 + ((i % 3) - 1) * T * 0.11;
-          y1 = sy - lift - (i % 4) * 7;
+          x1 = tx + ((i % 3) - 1) * T * 0.11;
+          y1 = ty - (i % 4) * 7;
         }
         const arc = Math.sin(k2 * Math.PI) * T * (out ? 0.3 : 0.38);
         const cx = x0 + (x1 - x0) * k2;
@@ -6020,8 +6023,8 @@ function drawAnims(now) {
       }
       if (t > 0.5) {
         const k3 = Math.min(1, (t - 0.5) / 0.5);
-        const ix = out ? sx + T * 0.54 : sx;
-        const iy = out ? sy - lift : sy - T * 0.06;
+        const ix = out ? tx : sx;
+        const iy = out ? ty : sy - T * 0.06;
         ctx.globalAlpha = Math.max(0, 1 - k3);
         ctx.strokeStyle = out ? 'rgba(220,186,120,.8)' : 'rgba(190,54,40,.8)';
         ctx.lineWidth = 2 * unit;
@@ -7820,7 +7823,7 @@ function combatShake() {
     } else if (a.kind === 'bomb' && a.big) {
       const k = (p - 0.82) / 0.18;
       if (k > 0 && k < 1) amp = Math.max(amp, 6 * (1 - k));
-    } else if (a.kind === 'volley' && p > 0.36 && p < 0.72) {
+    } else if ((a.kind === 'volley' || a.kind === 'volley-out') && p > 0.36 && p < 0.72) {
       amp = Math.max(amp, 1.1 * Math.sin((p - 0.36) / 0.36 * Math.PI));
     } else if (a.kind === 'thunder-cam') {
       const k = (p - 0.04) / 0.2;

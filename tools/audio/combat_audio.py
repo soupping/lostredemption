@@ -370,6 +370,100 @@ def c_facility_break():
     return stems, 1.1
 
 
+def c_arrow_hit():
+    stems = {}
+    impact = buf(0.22)
+    mix_into(impact, thud(135, -35, 0.18, 0.045, 301, 0.18), 0, 0.75)
+    mix_into(impact, metal([720, 1180, 1840], [0.055, 0.04, 0.025], [0.22, 0.14, 0.08], 0.18, 302, False), 0.004, 0.65)
+    mix_into(impact, noise(0.08, 0.022, 303, attack=0.001, hp=0.8), 0, 0.5)
+    stems["impact"] = (impact, 0.68, 0.08)
+    stems["air"] = (noise(0.16, 0.05, 304, attack=0.012, lp=0.25, hp=0.35, swell=True), 0.32, -0.1)
+    return stems, 0.22
+
+
+def c_wall_bump():
+    stems = {}
+    th = buf(0.22)
+    mix_into(th, thud(92, -34, 0.18, 0.055, 311, 0.1), 0, 0.85)
+    mix_into(th, noise(0.1, 0.03, 312, attack=0.001, lp=0.18), 0, 0.35)
+    stems["thud"] = (th, 0.75, 0.0)
+    wood = buf(0.16)
+    mix_into(wood, metal([210, 370, 610], [0.07, 0.045, 0.025], [0.4, 0.28, 0.14], 0.14, 313, True), 0, 0.7)
+    stems["wood"] = (wood, 0.55, -0.12)
+    stems["dust"] = (noise(0.25, 0.09, 314, attack=0.005, lp=0.12, hp=0.25), 0.28, 0.18)
+    return stems, 0.22
+
+
+def c_snap():
+    stems = {}
+    snap = buf(0.48)
+    for i, at in enumerate((0.0, 0.035)):
+        mix_into(snap, noise(0.08, 0.025, 321 + i, attack=0.001, lp=0.35, hp=0.3), at, 0.75)
+        mix_into(snap, sine(520 - i * 90, 0.1, 0.035, attack=0.001, sweep=-180), at, 0.3)
+    mix_into(snap, thud(105, -35, 0.28, 0.07, 323, 0.12), 0.03, 0.6)
+    stems["snap"] = (snap, 0.62, -0.12)
+    twang = buf(0.42)
+    mix_into(twang, metal([430, 690, 1020], [0.08, 0.055, 0.03], [0.25, 0.16, 0.08], 0.38, 324, False), 0.02, 0.8)
+    stems["twang"] = (twang, 0.45, 0.18)
+    return stems, 0.48
+
+
+def c_slay():
+    stems = {}
+    stems["slash"] = (whoosh(0.26, 900, 260, 331, 0.55), 0.55, -0.16)
+    hit = buf(0.42)
+    mix_into(hit, metal([310, 520, 880], [0.09, 0.06, 0.035], [0.32, 0.22, 0.12], 0.3, 332, False), 0.12, 0.8)
+    mix_into(hit, thud(78, -26, 0.35, 0.12, 333, 0.07), 0.13, 0.8)
+    stems["hit"] = (hit, 0.65, 0.06)
+    return stems, 0.52
+
+
+def c_thunder():
+    stems = {}
+    stems["crack"] = (noise(0.14, 0.035, 341, attack=0.0005, lp=0.9, hp=0.15), 0.55, -0.1)
+    rumble = buf(1.5)
+    mix_into(rumble, thud(48, -12, 1.25, 0.55, 342, 0.035), 0.03, 1.0)
+    mix_into(rumble, thud(64, -18, 1.0, 0.38, 343, 0.05), 0.18, 0.45)
+    mix_into(rumble, noise(1.2, 0.45, 344, attack=0.06, lp=0.03), 0.08, 0.55)
+    stems["rumble"] = (rumble, 0.72, 0.0)
+    roll = buf(1.4)
+    for i, at in enumerate((0.12, 0.29, 0.48, 0.72)):
+        mix_into(roll, noise(0.5, 0.18, 345 + i, attack=0.03, lp=0.05, hp=0.1, swell=True), at, 0.3 / (1 + i * 0.3))
+    stems["roll"] = (roll, 0.35, 0.16)
+    return stems, 1.5
+
+
+def c_ending_win():
+    stems = {}
+    horn = buf(1.4)
+    mix_into(horn, brass(392.0, 0.55, vibrato=0.002), 0, 0.6)
+    mix_into(horn, brass(523.25, 0.72, vibrato=0.002), 0.13, 0.65)
+    mix_into(horn, brass(659.25, 0.75, harmonics=4), 0.28, 0.25)
+    stems["horn"] = (horn, 0.55, -0.12)
+    bell = buf(1.35)
+    for f, at, a, d in [(1046.5, 0.34, 0.25, 0.25), (1318.5, 0.47, 0.18, 0.2),
+                        (1568.0, 0.58, 0.14, 0.18), (2093.0, 0.7, 0.08, 0.12)]:
+        mix_into(bell, sine(f, min(0.7, d * 3.6), d, attack=0.002), at, a)
+    stems["bell"] = (bell, 0.44, 0.22)
+    stems["air"] = (noise(1.25, 0.32, 351, attack=0.1, lp=0.025, swell=True), 0.2, 0.0)
+    return stems, 1.4
+
+
+def c_ending_loss():
+    stems = {}
+    drum = buf(1.5)
+    mix_into(drum, thud(64, -24, 1.0, 0.34, 361, 0.05), 0, 1.0)
+    mix_into(drum, thud(52, -16, 1.0, 0.42, 362, 0.04), 0.18, 0.42)
+    stems["drum"] = (drum, 0.78, 0.0)
+    brass_line = buf(1.5)
+    mix_into(brass_line, brass(196.0, 0.55, harmonics=4, release=0.45), 0, 0.62)
+    mix_into(brass_line, brass(146.83, 0.65, harmonics=4, release=0.45), 0.17, 0.58)
+    mix_into(brass_line, brass(110.0, 0.72, harmonics=3, release=0.5), 0.36, 0.55)
+    stems["brass"] = (brass_line, 0.42, 0.12)
+    stems["rumble"] = (noise(1.4, 0.55, 363, attack=0.07, lp=0.012), 0.4, 0.0)
+    return stems, 1.5
+
+
 def c_gate_open():
     stems = {}
     s = buf(1.1)
@@ -390,6 +484,13 @@ def c_gate_open():
 
 
 BUILDERS = {
+    "arrow-hit": c_arrow_hit,
+    "wall-bump": c_wall_bump,
+    "snap": c_snap,
+    "slay": c_slay,
+    "thunder": c_thunder,
+    "ending-win": c_ending_win,
+    "ending-loss": c_ending_loss,
     "battle-clash": c_battle_clash,
     "battle-win": c_battle_win,
     "battle-loss": c_battle_loss,
